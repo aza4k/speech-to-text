@@ -1,0 +1,17 @@
+[Unit]
+Description=AI Protokol — audio qayta ishlash workeri (STT + diarizatsiya)
+After=network.target ai-protokol-web.service
+
+[Service]
+User=cl_projects
+Group=cl_projects
+WorkingDirectory=/cloud/projects/t98/ai-protokol/backend
+EnvironmentFile=/cloud/projects/t98/ai-protokol/.env
+ExecStart=/cloud/projects/t98/ai-protokol/venv/bin/python manage.py run_worker
+Restart=always
+RestartSec=5
+TimeoutStopSec=120
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

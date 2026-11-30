@@ -1,0 +1,19 @@
+# Muhit va sirlar
+.env
+venv/
+data/
+*.sqlite3
+
+# Modellar (~1 GB) — tools/download_models.sh orqali yuklanadi
+models/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Katta demo fayl (mp3 nusxasi repoda)
+demo/*.wav
