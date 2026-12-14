@@ -131,6 +131,17 @@ AIP_STT_MODEL = os.environ.get("AIP_STT_MODEL", str(MODELS_DIR / "stt"))
 AIP_STT_COMPUTE = os.environ.get("AIP_STT_COMPUTE", "int8")
 AIP_STT_THREADS = int(os.environ.get("AIP_STT_THREADS", "4"))
 AIP_STT_BEAM = int(os.environ.get("AIP_STT_BEAM", "1"))
+# Ruscha nutq uchun kuchli ko'p tilli model (bo'lmasa o'zbek modeli ishlatiladi)
+AIP_STT_MODEL_RU = os.environ.get("AIP_STT_MODEL_RU", str(MODELS_DIR / "stt-ru"))
+# Neytral til aniqlovchi (kichik ko'p tilli Whisper). Bo'lmasa AIP_STT_MODEL_RU ishlatiladi.
+AIP_LID_MODEL = os.environ.get("AIP_LID_MODEL", str(MODELS_DIR / "lid"))
+# Qo'shimcha hotwords (ismlar, atamalar), vergul yoki bo'sh joy bilan
+AIP_HOTWORDS = os.environ.get("AIP_HOTWORDS", "")
+# Jonli rejim: alohida jarayon (manage.py run_live), o'z modeli bilan
+AIP_LIVE_THREADS = int(os.environ.get("AIP_LIVE_THREADS", "2"))
+# CPU'da jonli kechikishni kamaytirish uchun ruscha nutqqa kichikroq model berish mumkin (bo'sh — AIP_STT_MODEL_RU)
+AIP_LIVE_STT_MODEL_RU = os.environ.get("AIP_LIVE_STT_MODEL_RU", "")
+AIP_LIVE_MAX_HOURS = float(os.environ.get("AIP_LIVE_MAX_HOURS", "6"))
 AIP_DIAR_SEGMENTATION = os.environ.get(
     "AIP_DIAR_SEGMENTATION",
     str(MODELS_DIR / "diar" / "sherpa-onnx-pyannote-segmentation-3-0" / "model.onnx"),

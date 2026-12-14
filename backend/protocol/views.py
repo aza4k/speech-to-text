@@ -22,7 +22,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from . import audit, export, facts, pipeline, textnorm, voice
-from .models import AuditEvent, Recording, Speaker, Utterance, VoiceProfile
+from .models import AuditEvent, LiveSession, Recording, Speaker, Utterance, VoiceProfile
 from .serializers import (AuditEventSerializer, RecordingCreateSerializer, RecordingDetailSerializer,
                           RecordingListSerializer, SpeakerSerializer, UtteranceSerializer, VoiceProfileSerializer)
 
@@ -542,3 +542,76 @@ def spa_index(request, *args, **kwargs):
     resp = HttpResponse(index.read_bytes(), content_type="text/html; charset=utf-8")
     resp["Cache-Control"] = "no-cache"
     return resp
+
+
+# ------------------------------------------------------------------ jonli rejim
+
+def _live_payload(sess: LiveSession) -> dict:
+    return {
+        "id": sess.pk, "status": sess.status, "language": sess.language,
+        "audio_seconds": round(sess.audio_bytes / 2 / 16000, 1), "processed_seconds": round(sess.cursor, 1),
+        "segments": sess.segments, "partial": sess.partial, "error": sess.error,
+    }
+
+
+class LiveSessionViewSet(viewsets.ViewSet):
+    """Jonli rejim: POST /api/live/ — boshlash; POST /api/live/{id}/audio/?offset=N — PCM bo'lak (16 kHz, int16);
+    GET /api/live/{id}/ — matn; POST /api/live/{id}/finish/ — yakunlash."""
+
+    def _get(self, request, pk):
+        qs = LiveSession.objects.all()
+        if not request.user.is_superuser:
+            qs = qs.filter(owner=request.user)
+        try:
+            return qs.get(pk=pk)
+        except (LiveSession.DoesNotExist, ValueError):
+            raise Http404
+
+    def create(self, request):
+        lang = request.data.get("language") or "auto"
+        if lang not in Recording.Language.values:
+            return Response({"detail": "Til noto'g'ri."}, status=status.HTTP_400_BAD_REQUEST)
+        sess = LiveSession.objects.create(owner=request.user, language=lang, audio_at=timezone.now())
+        sess.work_dir.mkdir(parents=True, exist_ok=True)
+        sess.pcm_path.touch()
+        return Response(_live_payload(sess), status=status.HTTP_201_CREATED)
+
+    def retrieve(self, request, pk=None):
+        return Response(_live_payload(self._get(request, pk)))
+
+    @action(detail=True, methods=["post"])
+    def audio(self, request, pk=None):
+        """Bo'laklar tartib bilan keladi; `offset` — shu bo'lak boshining bayt o'rni (takror yuborish xavfsiz)."""
+        sess = self._get(request, pk)
+        if sess.status != LiveSession.Status.ACTIVE:
+            return Response({"detail": "Sessiya yakunlangan."}, status=status.HTTP_409_CONFLICT)
+        data = request.body
+        if len(data) % 2:
+            return Response({"detail": "PCM int16 kutilgan."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            offset = int(request.query_params.get("offset", "-1"))
+        except ValueError:
+            offset = -1
+        with transaction.atomic():
+            sess = LiveSession.objects.select_for_update().get(pk=sess.pk)
+            size = sess.audio_bytes
+            if offset >= 0 and offset + len(data) <= size:  # allaqachon qabul qilingan (qayta yuborish)
+                return Response({"size": size})
+            if offset >= 0 and offset != size:
+                return Response({"detail": "Bo'lak tartibi buzildi.", "size": size}, status=status.HTTP_409_CONFLICT)
+            if size + len(data) > settings.AIP_LIVE_MAX_HOURS * 3600 * 32000:
+                return Response({"detail": "Jonli sessiya juda uzun."}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+            with open(sess.pcm_path, "ab") as f:
+                f.write(data)
+            LiveSession.objects.filter(pk=sess.pk).update(
+                audio_bytes=F("audio_bytes") + len(data), audio_at=timezone.now(), updated_at=timezone.now())
+        return Response({"size": size + len(data)})
+
+    @action(detail=True, methods=["post"])
+    def finish(self, request, pk=None):
+        sess = self._get(request, pk)
+        if sess.status == LiveSession.Status.ACTIVE:
+            LiveSession.objects.filter(pk=sess.pk, status=LiveSession.Status.ACTIVE).update(
+                status=LiveSession.Status.FINISHING, updated_at=timezone.now())
+            sess.refresh_from_db()
+        return Response(_live_payload(sess))

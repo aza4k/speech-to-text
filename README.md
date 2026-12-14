@@ -22,6 +22,10 @@ Kotib matndan qidiradi (ism, raqam, "18:30"). Topilgan jumla yoki so'z ustiga bo
 - **Audit jurnali.** Yuklash, tahrir (eski va yangi matn), tekshiruv, nom berish, birlashtirish, rekvizitlar, eksport va yaxlitlik tekshiruvi "kim, qachon" bilan saqlanadi. Ish oynasidagi "Tarix" tugmasi yoki "Tahrirlangan" belgisi orqali ko'riladi.
 - **Muhim faktlar.** Vaqt, sana, summa va qonun moddalari avtomatik ajratiladi, so'z bilan aytilganlari ham. Har biri audiodagi joyiga bog'langan va DOCX ilovasida jadval sifatida chiqadi.
 
+- **Jonli matn.** Brauzerda yozayotganda matn 1–3 soniya kechikish bilan ekranda chiqib boradi (o'zbek/rus belgisi bilan). Yozuv tugagach, to'liq audio odatdagidek diarizatsiya bilan aniq bayonnomaga aylantiriladi.
+- **Ishonchli til aniqlash (uz/ru).** Bir nechta signal birlashtiriladi: neytral ko'p tilli model, gapiruvchining oldingi tili, matn alifbosi tekshiruvi. Shubhali bo'lakda ikkala tilda dekodlab, eng yaxshisi tanlanadi. Ruscha nutq o'zbekchaga moslangan modelga emas, kuchli ko'p tilli Whisper large-v3-turbo'ga yuboriladi ("зовут" endi "зовод" bo'lib chiqmaydi).
+- **Ismlar lug'ati.** Rekvizitlardagi ismlar (sudya, kotib, sud), tanish ovozlar nomlari va yuridik atamalar modelga "hotwords" sifatida beriladi.
+
 ## Interfeys
 
 - **Bosh sahifa:** salomlashish, yozib olish tugmasi, haftalik faollik (yozuvlar, daqiqalar, bayonnomalar) va so'nggi yozuvlar.
@@ -40,15 +44,22 @@ Brauzer ──► nginx :8090 ──► gunicorn 127.0.0.1:18090 (Django + DRF +
                                    ▼
                          worker (manage.py run_worker)
                          ├─ sherpa-onnx: gapiruvchilarni ajratish (pyannote seg 3.0 + ERes2Net)
-                         └─ faster-whisper: OvozifyLabs/whisper-small-uz-v1 (uz/ru/en), CPU int8
+                         ├─ faster-whisper uz: OvozifyLabs/whisper-small-uz-v1, CPU int8
+                         ├─ faster-whisper ru: whisper-large-v3-turbo (ruscha bo'laklar)
+                         └─ til aniqlovchi: whisper-base (neytral LID)
+
+Brauzer (jonli) ──PCM 16 kHz, ~1 s bo'laklar──► /api/live/ ──► live (manage.py run_live)
+                                                                  └─ Silero VAD → jumlalar → stt.py
 ```
 
 - `backend/`: Django loyihasi (`config`) va `protocol` ilovasi.
-  - `pipeline.py`: audio → diarizatsiya → har bir bo'lak uchun tilni aniqlash (uz/ru) → STT → jumlalar.
+  - `pipeline.py`: audio → diarizatsiya → bo'laklar → `stt.py` → jumlalar.
+  - `stt.py`: modellar, til aniqlash (ko'p signal + ikki tilda dekodlash), til bo'yicha model marshruti, hotwords.
+  - `live.py` + `run_live`: jonli rejim (VAD bilan jumlalarga ajratish, qoralama va yakuniy matn).
   - `textnorm.py`: qidiruv uchun normallashtirish. "o'n sakkiz o'ttiz" va "восемнадцать тридцать" `18 30` ga aylanadi, shuning uchun "18:30" so'rovi ularni ham topadi.
   - `export.py`: bayonnoma loyihasi (DOCX/TXT). Tekshirilmagan jumlalar shu hujjatda belgilanadi.
 - `frontend/`: React (Vite). `npm run build` → `frontend/dist`, uni Django (WhiteNoise) beradi.
-- `models/`: STT va diarizatsiya modellari (~1 GB).
+- `models/`: STT (uz, ru), til aniqlovchi va diarizatsiya modellari (~2,7 GB).
 - `data/`: baza, yuklangan audio, loglar, `credentials.txt`.
 - `deploy/`: nginx konfiguratsiyasi.
 
@@ -73,13 +84,14 @@ Testlar: `cd backend && ../venv/bin/python manage.py test protocol`
 ## Ishga tushirish (root kerak emas)
 
 ```bash
-./run.sh start      # gunicorn (127.0.0.1:18090) + worker
+./run.sh start      # gunicorn (127.0.0.1:18090) + worker + jonli rejim
 ./run.sh status
 ./run.sh logs
 ./run.sh stop
 ```
 
-Production'da (8090) systemd ishlatiladi: `systemctl restart ai-protokol-web ai-protokol-worker`.
+Production'da (8090) systemd ishlatiladi: `systemctl restart ai-protokol-web ai-protokol-worker ai-protokol-live`.
+Jonli rejim uchun yangi servis: `deploy/ai-protokol-live.service` ni `/etc/systemd/system/` ga ko'chirib, `systemctl enable --now ai-protokol-live` qiling. Yangi jadval uchun `manage.py migrate` ham kerak.
 Frontend o'zgarsa: `cd frontend && npx vite build`, keyin **albatta** `ai-protokol-web` servisini qayta ishga tushiring. WhiteNoise yangi fayllarni faqat ishga tushganda ko'radi.
 
 ## Ochiq portga chiqarish (bir marta, root bilan)
@@ -116,4 +128,5 @@ Frontend o'zgarsa: `cd frontend && npx vite build`, keyin **albatta** `ai-protok
 
 - Natija bayonnoma emas, **loyiha**. Kotib audio bilan tekshirishi shart.
 - Shovqinli zal yoki bir vaqtda gapirish aniqlikni pasaytiradi.
-- HTTPS yo'q (demo). Haqiqiy foydalanishda HTTPS va kuchli parollar kerak.
+- Jonli matn — tezkor ko'rinish (gapiruvchilar ajratilmaydi). Rasmiy loyiha to'liq yozuvdan tayyorlanadi.
+- CPU'da large-v3-turbo sekinroq: ruscha ko'p bo'lsa GPU tavsiya etiladi yoki jonli rejim uchun `AIP_LIVE_STT_MODEL_RU` ga kichikroq model bering.

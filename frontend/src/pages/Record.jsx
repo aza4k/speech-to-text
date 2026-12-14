@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, ChevronLeft, Lock, Mic, Pause, Play, Sparkles, Square, Upload } from "lucide-react";
+import { ChevronDown, ChevronLeft, Captions, Lock, Mic, Pause, Play, Sparkles, Square, Upload } from "lucide-react";
 import { useApp } from "../App.jsx";
 import { fmtTime, uploadRecording } from "../api.js";
 import { MetaFields, buildFormData, emptyMeta } from "../components/UploadSheet.jsx";
 import { Brand, Sheet, drawBars, useResizeRedraw } from "../components/ui.jsx";
+import { LiveTranscriber } from "../live.js";
 
 const MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4", "audio/webm"];
 const extFor = (mime) => (mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm");
@@ -34,6 +35,14 @@ export default function Record() {
   const canvasRef = useRef(null);
   const wakeRef = useRef(null);
   const fileInput = useRef(null);
+  const liveRef = useRef(null);
+  const [liveOn, setLiveOn] = useState(() => localStorage.getItem("aip.live") !== "0");
+  const [liveData, setLiveData] = useState(null); // {segments, partial, status, error}
+  const [liveError, setLiveError] = useState("");
+  const toggleLive = () => {
+    localStorage.setItem("aip.live", liveOn ? "0" : "1");
+    setLiveOn(!liveOn);
+  };
 
   // Mikrofonlar ro'yxati (nomlar ruxsatdan keyin ko'rinadi)
   const loadDevices = useCallback(async () => {
@@ -131,6 +140,7 @@ export default function Record() {
     wakeRef.current = null;
   };
   useEffect(() => () => cleanup(), []);
+  useEffect(() => () => liveRef.current?.dispose(), []);
 
   const start = async () => {
     setError("");
@@ -143,9 +153,21 @@ export default function Record() {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
-      ctx.createMediaStreamSource(stream).connect(analyser);
+      const source = ctx.createMediaStreamSource(stream);
+      source.connect(analyser);
       ctxRef.current = ctx;
       analyserRef.current = analyser;
+
+      // Jonli matn: yozish bilan parallel, xato bo'lsa yozuvning o'ziga ta'sir qilmaydi
+      liveRef.current?.dispose();
+      liveRef.current = null;
+      setLiveData(null);
+      setLiveError("");
+      if (liveOn) {
+        const lt = new LiveTranscriber({ onUpdate: setLiveData });
+        liveRef.current = lt;
+        lt.start(ctx, source).catch(() => setLiveError("Jonli matn ishga tushmadi. Yozuv baribir saqlanadi."));
+      }
 
       const mime = pickMime();
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined);
@@ -189,11 +211,13 @@ export default function Record() {
     const c = clockRef.current;
     if (state === "recording") {
       r.pause();
+      liveRef.current?.pause();
       c.acc += now() - c.since;
       c.since = 0;
       setState("paused");
     } else {
       r.resume();
+      liveRef.current?.resume();
       c.since = now();
       setState("recording");
     }
@@ -205,6 +229,7 @@ export default function Record() {
       c.acc += now() - c.since;
       c.since = 0;
     }
+    liveRef.current?.stop();
     recRef.current?.stop();
   };
 
@@ -215,6 +240,7 @@ export default function Record() {
       recRef.current.stop();
       cleanup();
     }
+    liveRef.current?.dispose();
     navigate(-1);
   };
 
@@ -273,6 +299,7 @@ export default function Record() {
             <i /> {state === "recording" ? "Yozilmoqda" : "Pauza"}
           </div>
           <div className="rec-timer">{fmtTime(elapsed)}</div>
+          {liveOn && <LiveTranscript data={liveData} error={liveError} />}
           <canvas ref={canvasRef} className="live-wave" />
           <div className="rec-controls">
             <button className="btn btn-glass" onClick={stop}>
@@ -303,6 +330,9 @@ export default function Record() {
             <i />
           </button>
           <div className="rec-start-hint">Boshlash uchun bosing</div>
+          <button className={`live-toggle ${liveOn ? "on" : ""}`} onClick={toggleLive} aria-pressed={liveOn}>
+            <Captions size={15} /> Jonli matn: {liveOn ? "yoqilgan" : "o'chirilgan"}
+          </button>
           {error && (
             <div className="notice error" style={{ marginTop: 16, maxWidth: 520 }}>
               {error}
@@ -326,6 +356,7 @@ export default function Record() {
         </div>
       )}
 
+      {state === "review" && liveOn && liveData?.segments?.length > 0 && <LiveTranscript data={liveData} error={liveError} />}
       {state === "review" && result && <ReviewSheet result={result} onDiscard={discard} />}
       {state === "idle" && secure && (
         <button className="btn btn-glass btn-sm" style={{ marginTop: 18 }} onClick={() => fileInput.current?.click()}>
@@ -342,6 +373,42 @@ export default function Record() {
           e.target.value = "";
         }}
       />
+    </div>
+  );
+}
+
+const LANG_LABEL = { uz: "UZ", ru: "RU" };
+
+/** Yozish paytida chiqib boradigan matn: yakuniy jumlalar + hozir aytilayotgan qoralama */
+function LiveTranscript({ data, error }) {
+  const box = useRef(null);
+  const segs = data?.segments || [];
+  const partial = data?.partial || "";
+  useEffect(() => {
+    const el = box.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [segs.length, partial]);
+  const lag = data ? Math.max(0, data.audio_seconds - data.processed_seconds) : 0;
+  return (
+    <div className="live-transcript" ref={box} aria-live="polite">
+      {error ? (
+        <div className="lt-muted">{error}</div>
+      ) : !segs.length && !partial ? (
+        <div className="lt-muted">{data ? "Gapiring — matn shu yerda paydo bo'ladi…" : "Jonli matn ulanmoqda…"}</div>
+      ) : (
+        <>
+          {segs.map((s, i) => (
+            <p key={i}>
+              <span className="lt-time">{fmtTime(s.s)}</span>
+              <span className={`lt-lang ${s.lang}`}>{LANG_LABEL[s.lang] || s.lang}</span>
+              {s.text}
+            </p>
+          ))}
+          {partial && <p className="lt-partial">{partial}</p>}
+        </>
+      )}
+      {data?.status === "finishing" && <div className="lt-muted">Oxirgi jumla yakunlanmoqda…</div>}
+      {lag > 6 && data?.status === "active" && <div className="lt-muted">Server biroz orqada: {Math.round(lag)} s</div>}
     </div>
   );
 }

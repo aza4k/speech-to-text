@@ -24,19 +24,26 @@ start() {
     cd "$ROOT"
     echo "worker ishga tushdi"
   fi
+  if [ -f "$RUN/live.pid" ] && kill -0 "$(cat "$RUN/live.pid")" 2>/dev/null; then echo "live allaqachon ishlayapti"; else
+    cd "$ROOT/backend"
+    nohup "$PY" manage.py run_live >> "$LOG/live.log" 2>&1 &
+    echo $! > "$RUN/live.pid"
+    cd "$ROOT"
+    echo "jonli rejim ishga tushdi"
+  fi
 }
 stop() {
-  for n in web worker; do
+  for n in web worker live; do
     if [ -f "$RUN/$n.pid" ]; then kill "$(cat "$RUN/$n.pid")" 2>/dev/null && echo "$n to'xtatildi" || true; rm -f "$RUN/$n.pid"; fi
   done
 }
 status() {
-  for n in web worker; do
+  for n in web worker live; do
     if [ -f "$RUN/$n.pid" ] && kill -0 "$(cat "$RUN/$n.pid")" 2>/dev/null; then echo "$n: ishlayapti (pid $(cat "$RUN/$n.pid"))"; else echo "$n: to'xtagan"; fi
   done
 }
 case "${1:-}" in
   start) start ;; stop) stop ;; restart) stop; sleep 2; start ;; status) status ;;
-  logs) tail -n 50 -f "$LOG/worker.log" "$LOG/web.log" ;;
+  logs) tail -n 50 -f "$LOG/worker.log" "$LOG/live.log" "$LOG/web.log" ;;
   *) echo "Foydalanish: $0 start|stop|restart|status|logs"; exit 1 ;;
 esac

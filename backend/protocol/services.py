@@ -10,7 +10,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from . import pipeline
-from . import audit, voice
+from . import audit, stt, voice
 from .models import AuditEvent, Recording, Speaker, Utterance, VoiceProfile
 
 log = logging.getLogger(__name__)
@@ -18,9 +18,22 @@ log = logging.getLogger(__name__)
 SPEAKER_LABEL = "Gapiruvchi {}"
 
 
+def vocab_names(rec: Recording) -> list[str]:
+    """Majlisga tegishli ismlar: rekvizitlar, oldingi nomlangan ishtirokchilar, tanish ovozlar."""
+    names = [rec.presiding_judge, rec.secretary, rec.court_name]
+    names += list(rec.speakers.exclude(name="").values_list("name", flat=True))
+    names += list(VoiceProfile.objects.filter(owner=rec.owner).values_list("name", flat=True)[:20])
+    return [n for n in names if n]
+
+
 def pipeline_config(rec: Recording) -> dict:
+    hotwords, prompts = stt.build_vocab(vocab_names(rec), settings.AIP_HOTWORDS)
     return {
         "stt_model": settings.AIP_STT_MODEL,
+        "stt_model_ru": settings.AIP_STT_MODEL_RU,
+        "lid_model": settings.AIP_LID_MODEL,
+        "hotwords": hotwords,
+        "prompts": prompts,
         "compute": settings.AIP_STT_COMPUTE,
         "threads": settings.AIP_STT_THREADS,
         "beam": settings.AIP_STT_BEAM,

@@ -15,6 +15,8 @@ from typing import Callable
 
 import numpy as np
 
+from . import stt
+
 log = logging.getLogger(__name__)
 SR = 16000
 
@@ -94,18 +96,7 @@ def make_playback(src: Path, dst: Path) -> None:
 # ---------------------------------------------------------------- models (worker ichida bir marta yuklanadi)
 
 _lock = threading.Lock()
-_whisper = None
 _diar_cache: dict = {}
-
-
-def get_whisper(model_path: str, compute_type: str, threads: int):
-    global _whisper
-    with _lock:
-        if _whisper is None:
-            from faster_whisper import WhisperModel
-            log.info("STT model yuklanmoqda: %s", model_path)
-            _whisper = WhisperModel(model_path, device="cpu", compute_type=compute_type, cpu_threads=threads)
-        return _whisper
 
 
 def get_diarizer(seg_model: str, emb_model: str, num_speakers: int | None, threshold: float, threads: int):
@@ -207,104 +198,40 @@ def make_chunks(turns: list[tuple[float, float, int]], duration: float,
     return [(max(0.0, s), min(duration, e), spk) for s, e, spk in merged]
 
 
-ALLOWED_LANGS = ("uz", "ru")
-
-
-def collapse_repeats(words, max_n: int = 4, min_rep: int = 3):
-    """Whisper ba'zan bir iborani takrorlab yuboradi ("qo'lga ko'p qo'lga ko'p qo'lga ko'p").
-    Ketma-ket >= min_rep marta takrorlangan 1..max_n so'zli iborani bittaga qisqartiradi."""
-    words = list(words)
-    key = [w.word.strip().lower().strip(".,!?") for w in words]
-    i, out = 0, []
-    while i < len(words):
-        collapsed = False
-        for n in range(1, max_n + 1):
-            if i + n * min_rep > len(words):
-                break
-            reps = 1
-            while i + (reps + 1) * n <= len(words) and key[i + reps * n: i + (reps + 1) * n] == key[i: i + n]:
-                reps += 1
-            if reps >= min_rep:
-                out.extend(words[i: i + n])
-                i += reps * n
-                collapsed = True
-                break
-        if not collapsed:
-            out.append(words[i])
-            i += 1
-    return out
-
-
-def pick_language(model, clip: np.ndarray) -> tuple[str, float]:
-    """Faqat o'zbek va rus orasidan tanlaydi (boshqa tillar ehtimoli e'tiborga olinmaydi)."""
-    _, _, probs = model.detect_language(audio=clip)
-    p = {k: v for k, v in probs if k in ALLOWED_LANGS}
-    lang = max(ALLOWED_LANGS, key=lambda k: p.get(k, 0.0))
-    total = sum(p.values()) or 1.0
-    return lang, p.get(lang, 0.0) / total
+ALLOWED_LANGS = stt.LANGS
+collapse_repeats = stt.collapse_repeats  # orqaga moslik (testlar va eski importlar)
 
 
 def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]], cfg: dict,
                       progress: ProgressFn) -> tuple[list["Word"], list[tuple[float, float, str]], str]:
-    model = get_whisper(cfg["stt_model"], cfg["compute"], cfg["threads"])
+    """Har bir bo'lakni tilini aniqlab (uz/ru), mos modelda matnga aylantiradi. Batafsil: stt.py."""
+    engine = stt.Engine.from_cfg(cfg)
     duration = len(audio) / SR
     forced = cfg.get("language") if cfg.get("language") in ALLOWED_LANGS else None
-
-    # Umumiy til (qisqa bo'laklar uchun): yozuvning dastlabki 30 soniyasi bo'yicha
-    default_lang = forced or pick_language(model, audio[: SR * 30])[0]
-    spk_lang: dict[int, str] = {}
-    lang_count: dict[str, float] = {}
+    ctx = stt.LangContext(forced=forced)
 
     words: list[Word] = []
     chunk_langs: list[tuple[float, float, str]] = []
+    switched = 0
     pad = 0.25
     for n, (s, e, spk) in enumerate(chunks):
         a0, a1 = int(max(0.0, s - pad) * SR), int(min(duration, e + pad) * SR)
         clip = audio[a0:a1]
         offset = a0 / SR
-        if forced:
-            lang = forced
-        else:
-            lang, conf = pick_language(model, clip)
-            long_enough = e - s >= 2.5
-            if conf < (0.65 if long_enough else 0.85):
-                # Ishonch past (ko'pincha qisqa bo'lak): oldingi bo'lak yaqin bo'lsa uning tilini,
-                # bo'lmasa shu gapiruvchining oldingi tilini olamiz.
-                prev = chunk_langs[-1] if chunk_langs else None
-                if prev and s - prev[1] < 1.5:
-                    lang = prev[2]
-                else:
-                    lang = spk_lang.get(spk, default_lang if not long_enough else lang)
-        spk_lang[spk] = lang
-        lang_count[lang] = lang_count.get(lang, 0.0) + (e - s)
-
-        segments, _ = model.transcribe(
-            clip,
-            language=lang,
-            beam_size=cfg.get("beam", 1),
-            word_timestamps=True,
-            vad_filter=False,  # bo'lak allaqachon nutq
-            condition_on_previous_text=False,
-            temperature=[0.0, 0.4],  # qayta dekodlashni cheklaymiz (tezlik)
-            hallucination_silence_threshold=1.5,
-            no_speech_threshold=0.6,
-        )
-        for seg in segments:
-            if seg.no_speech_prob > 0.8 and seg.avg_logprob < -0.8:
-                continue  # sukunatdagi "gallyutsinatsiya"
-            for w in collapse_repeats(seg.words or []):
-                if not w.word.strip():
-                    continue
-                ws, we = offset + float(w.start), offset + float(w.end)
-                mid = (ws + we) / 2
-                if mid < s - 0.05 or mid > e + 0.05:  # padding ichidagi so'z — qo'shni bo'lakka tegishli
-                    continue
-                words.append(Word(w=w.word, s=ws, e=we, speaker=spk, p=float(w.probability)))
-        chunk_langs.append((s, e, lang))
+        res = stt.transcribe_clip(engine, clip, ctx, spk=spk, start=s, end=e)
+        if len(res.tried) > 1 and res.lang != res.tried[0]:
+            switched += 1
+        for w in res.words:
+            ws, we = offset + w.s, offset + w.e
+            mid = (ws + we) / 2
+            if mid < s - 0.05 or mid > e + 0.05:  # padding ichidagi so'z — qo'shni bo'lakka tegishli
+                continue
+            words.append(Word(w=w.w, s=ws, e=we, speaker=spk, p=w.p))
+        chunk_langs.append((s, e, res.lang))
         progress(30 + int(65 * (n + 1) / max(len(chunks), 1)), "Nutq matnga aylantirilmoqda")
-
-    main_lang = max(lang_count, key=lang_count.get) if lang_count else default_lang
-    return words, chunk_langs, main_lang
+    if switched:
+        log.info("Til tekshiruvi %d ta bo'lakda dastlabki tanlovni tuzatdi", switched)
+    return words, chunk_langs, ctx.main_lang
 
 
 SENT_END = (".", "?", "!", "…")

@@ -9,6 +9,7 @@ router.register("recordings", views.RecordingViewSet, basename="recording")
 router.register("utterances", views.UtteranceViewSet, basename="utterance")
 router.register("speakers", views.SpeakerViewSet, basename="speaker")
 router.register("voices", views.VoiceProfileViewSet, basename="voice")
+router.register("live", views.LiveSessionViewSet, basename="live")
 
 urlpatterns = [
     path("admin/", admin.site.urls),

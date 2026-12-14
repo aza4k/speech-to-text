@@ -152,3 +152,41 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class LiveSession(models.Model):
+    """Jonli rejim: yozish paytida audio bo'laklab yuboriladi va matn darhol chiqib boradi.
+
+    Audio `MEDIA_ROOT/live/<uid>/audio.pcm` fayliga (16 kHz, mono, int16) qo'shib boriladi,
+    `run_live` jarayoni uni o'qib, sukunat bo'yicha jumlalarga ajratadi va matnga aylantiradi.
+    """
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Yozilmoqda"
+        FINISHING = "finishing", "Yakunlanmoqda"
+        DONE = "done", "Tugadi"
+
+    uid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="live_sessions")
+    language = models.CharField(max_length=8, default="auto")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE, db_index=True)
+    audio_bytes = models.BigIntegerField(default=0)
+    cursor = models.FloatField(default=0)           # shu soniyagacha audio yakuniy matnga aylantirilgan
+    segments = models.JSONField(default=list)       # [{"s": 0.0, "e": 2.1, "text": "...", "lang": "uz"}]
+    partial = models.TextField(blank=True)          # hali yakunlanmagan jumla (taxminiy)
+    error = models.TextField(blank=True)
+    recording = models.ForeignKey(Recording, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    audio_at = models.DateTimeField(null=True, blank=True)  # oxirgi audio bo'lagi kelgan vaqt
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def work_dir(self) -> Path:
+        return Path(settings.MEDIA_ROOT) / "live" / str(self.uid)
+
+    @property
+    def pcm_path(self) -> Path:
+        return self.work_dir / "audio.pcm"
