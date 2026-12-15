@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheck, CalendarDays, Clock3, Coins, Copy, FileClock, Hash, Scale, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
+import { BadgeCheck, CalendarDays, Clock3, Coins, Copy, FileClock, Hash, Scale, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, fmtRelative, fmtTime } from "../api.js";
 import { Sheet } from "./ui.jsx";
 
@@ -29,7 +29,7 @@ export function FactsCard({ recId, version, onSeek }) {
   return (
     <section className="card card-pad">
       <div className="card-title">
-        <Sparkles size={17} /> Muhim faktlar
+        <Scale size={17} /> Muhim faktlar
         {facts?.length > 0 && <span className="chip" style={{ marginLeft: "auto" }}>{facts.length}</span>}
       </div>
       {facts === null ? (

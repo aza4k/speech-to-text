@@ -1,179 +1,347 @@
-"""Bayonnoma loyihasini DOCX / TXT ko'rinishida tayyorlash."""
+"""Rasmiy sud majlisi bayonnomasini DOCX va TXT ko'rinishida tayyorlash."""
 from __future__ import annotations
 
 import io
+import re
 
 from django.utils import timezone
 
-from . import facts as facts_mod
-from .models import AuditEvent, Recording
+from .models import Recording
 
-FACT_LABELS = {"time": "Vaqt", "date": "Sana", "money": "Summa", "article": "Modda"}
-
-
-def _facts(rec: Recording):
-    speakers = {s.pk: s.display_name for s in rec.speakers.all()}
-    rows = []
-    for u in rec.utterances.all():
-        for f in facts_mod.extract(u.text):
-            rows.append((fmt_time(u.start), FACT_LABELS[f["type"]], f["value"], speakers.get(u.speaker_id, "")))
-    return rows
-
-
-def _edits(rec: Recording) -> int:
-    return rec.events.filter(action=AuditEvent.Action.EDIT_TEXT).count()
-
-DISCLAIMER = (
-    "Ushbu hujjat AI Protokol tizimi yordamida sud majlisi audio yozuvidan avtomatik tayyorlangan LOYIHA. "
-    "U rasmiy bayonnoma emas: kotib tomonidan asl audio bilan solishtirib tekshirilishi va "
-    "raislik qiluvchi tomonidan imzolanishi shart."
+_UZ_MONTHS = (
+    "yanvar", "fevral", "mart", "aprel", "may", "iyun",
+    "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr",
 )
+_RU_MONTHS = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+_SENT_SPLIT = re.compile(r"(?<=[.?!…])\s+")
 
 
-def fmt_time(sec: float) -> str:
-    sec = int(round(sec or 0))
-    return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
-
-
-def _blocks(rec: Recording):
-    """Ketma-ket kelgan bir gapiruvchi jumlalarini bitta xatboshiga birlashtiradi."""
-    speakers = {s.pk: s.display_name for s in rec.speakers.all()}
-    blocks = []
-    for u in rec.utterances.all():
-        name = speakers.get(u.speaker_id, "Noma'lum")
-        if blocks and blocks[-1]["name"] == name and u.start - blocks[-1]["end"] < 3:
-            blocks[-1]["texts"].append(u.text)
-            blocks[-1]["end"] = u.end
-            blocks[-1]["verified"] &= u.verified
-        else:
-            blocks.append({"name": name, "start": u.start, "end": u.end, "texts": [u.text], "verified": u.verified})
-    return blocks
-
-
-def _header_rows(rec: Recording):
-    rows = [
-        ("Sud", rec.court_name),
-        ("Ish raqami", rec.case_number),
-        ("Majlis sanasi", rec.hearing_date.strftime("%d.%m.%Y") if rec.hearing_date else ""),
-        ("Raislik qiluvchi", rec.presiding_judge),
-        ("Sud majlisi kotibi", rec.secretary),
-        ("Audio yozuv", f"{rec.original_name} ({fmt_time(rec.duration)})"),
-        ("Majlis ishtirokchilari", ", ".join(s.display_name for s in rec.speakers.all())),
-        ("Audio raqamli izi (SHA-256)", rec.sha256),
-    ]
-    return [(k, v) for k, v in rows if v]
-
-
-def _stats(rec: Recording):
+def _is_russian(rec: Recording) -> bool:
+    if rec.language == Recording.Language.RU:
+        return True
+    if rec.language == Recording.Language.UZ:
+        return False
+    if rec.detected_language == "ru":
+        return True
     utts = list(rec.utterances.all())
-    return len(utts), sum(u.verified for u in utts)
+    if not utts:
+        return False
+    ru_count = sum(1 for u in utts if u.language == "ru")
+    return ru_count > len(utts) / 2
+
+
+def _format_date(rec: Recording, *, russian: bool) -> str:
+    d = rec.hearing_date or timezone.localtime(rec.created_at).date()
+    if russian:
+        return f"{d.day} {_RU_MONTHS[d.month - 1]} {d.year} года"
+    return f"{d.year}-yil {d.day}-{_UZ_MONTHS[d.month - 1]} kuni"
+
+
+def _turns(rec: Recording) -> list[dict]:
+    """Ketma-ket kelgan bir gapiruvchining jumlalarini bitta yaxlit nutqqa birlashtiradi."""
+    speakers = {s.pk: s.display_name for s in rec.speakers.all()}
+    turns: list[dict] = []
+    for u in rec.utterances.all():
+        txt = (u.text or "").strip()
+        if not txt:
+            continue
+        name = speakers.get(u.speaker_id) or "Ishtirokchi"
+        if turns and turns[-1]["name"] == name:
+            turns[-1]["texts"].append(txt)
+        else:
+            turns.append({"name": name, "texts": [txt]})
+    return turns
+
+
+def _split_paragraphs(text: str, max_chars: int = 550) -> list[str]:
+    """Uzun monologlarni gap chegarasi bo'ylab ravon xatboshilarga ajratadi."""
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if not text:
+        return []
+    if len(text) <= max_chars:
+        return [text]
+    sentences = _SENT_SPLIT.split(text)
+    paras: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for s in sentences:
+        if cur and cur_len + len(s) + 1 > max_chars:
+            paras.append(" ".join(cur))
+            cur = [s]
+            cur_len = len(s)
+        else:
+            cur.append(s)
+            cur_len += len(s) + (1 if cur_len else 0)
+    if cur:
+        paras.append(" ".join(cur))
+    return paras
+
+
+def _opening_paragraphs(rec: Recording, *, russian: bool) -> list[str]:
+    date_str = _format_date(rec, russian=russian)
+    court = (rec.court_name or "").strip()
+    judge = (rec.presiding_judge or "").strip()
+    secretary = (rec.secretary or "").strip()
+    title = (rec.title or "").strip()
+    named_participants = [s.name.strip() for s in rec.speakers.all() if (s.name or "").strip()]
+
+    paras: list[str] = []
+    if russian:
+        lead = [date_str]
+        if court:
+            lead.append(f"в открытом судебном заседании суда ({court})")
+        else:
+            lead.append("в открытом судебном заседании")
+        if judge:
+            lead.append(f"под председательством судьи {judge}")
+        if secretary:
+            lead.append(f"при секретаре {secretary}")
+        if title:
+            lead.append(f"рассмотрено дело «{title}»")
+        paras.append(", ".join(lead) + ".")
+        if named_participants:
+            paras.append("В судебном заседании участвовали: " + ", ".join(named_participants) + ".")
+        paras.append("Председательствующий объявил судебное заседание открытым и перешёл к рассмотрению дела.")
+    else:
+        lead = [date_str]
+        if court:
+            lead.append(f"{court}ning ochiq sud majlisida")
+        else:
+            lead.append("ochiq sud majlisida")
+        if judge:
+            lead.append(f"raislik etuvchi sudya {judge} raisligida")
+        if secretary:
+            lead.append(f"{secretary}ning kotibligida")
+        if title:
+            lead.append(f"«{title}» bo'yicha sud ishi ko'rib chiqildi")
+        else:
+            lead.append("sud ishi ko'rib chiqildi")
+        paras.append(", ".join(lead) + ".")
+        if named_participants:
+            paras.append("Sud majlisida ishtirok etdilar: " + ", ".join(named_participants) + ".")
+        paras.append("Raislik etuvchi sud majlisini ochiq deb e'lon qilib, ishni mazmunan ko'rib chiqishga o'tdi.")
+    return paras
 
 
 def export_txt(rec: Recording) -> bytes:
+    russian = _is_russian(rec)
     out = io.StringIO()
-    out.write("SUD MAJLISI BAYONNOMASI (LOYIHA)\n")
-    out.write(f"{rec.title}\n\n")
-    for k, v in _header_rows(rec):
-        out.write(f"{k}: {v}\n")
-    out.write("\nMAJLIS BAYONI\n" + "-" * 60 + "\n")
-    for b in _blocks(rec):
-        mark = "" if b["verified"] else " [tekshirilmagan]"
-        out.write(f"[{fmt_time(b['start'])}] {b['name']}{mark}:\n{' '.join(b['texts'])}\n\n")
-    fact_rows = _facts(rec)
-    if fact_rows:
-        out.write("-" * 60 + "\nMAJLISDA TILGA OLINGAN MUHIM MA'LUMOTLAR\n")
-        for t, kind, value, who in fact_rows:
-            out.write(f"[{t}] {kind}: {value} — {who}\n")
-    total, verified = _stats(rec)
-    out.write("-" * 60 + "\n")
-    out.write(f"Audio bilan tekshirilgan jumlalar: {verified} / {total}\n")
-    out.write(f"Kotib tomonidan kiritilgan tahrirlar: {_edits(rec)}\n")
-    out.write(f"Tayyorlangan vaqt: {timezone.localtime().strftime('%d.%m.%Y %H:%M')}\n\n")
-    out.write(DISCLAIMER + "\n\n")
-    out.write("Raislik qiluvchi: ____________________        Kotib: ____________________\n")
+    out.write(("ПРОТОКОЛ СУДЕБНОГО ЗАСЕДАНИЯ\n" if russian else "SUD MAJLISI BAYONNOMASI\n"))
+    if (rec.case_number or "").strip():
+        prefix = "Дело №" if russian else "Ish №"
+        out.write(f"{prefix} {rec.case_number.strip()}\n")
+    out.write("\n")
+
+    for p in _opening_paragraphs(rec, russian=russian):
+        out.write(f"    {p}\n")
+    out.write("\n")
+
+    for turn in _turns(rec):
+        out.write(f"    {turn['name']}:\n")
+        paras = _split_paragraphs(" ".join(turn["texts"]))
+        for idx, para in enumerate(paras):
+            prefix = "— " if idx == 0 else ""
+            out.write(f"    {prefix}{para}\n")
+        out.write("\n")
+
+    if russian:
+        out.write("\nПредседательствующий судья: ________________________\n")
+        out.write("Секретарь судебного заседания: _____________________\n")
+    else:
+        out.write("\nRaislik etuvchi sudya: ________________________\n")
+        out.write("Sud majlisi kotibi: _________________________\n")
     return out.getvalue().encode("utf-8")
+
+
+def _set_run_font(style_or_run, name: str = "Times New Roman", size_pt: int | None = None) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    font = style_or_run.font
+    font.name = name
+    if size_pt is not None:
+        font.size = Pt(size_pt)
+    rpr = style_or_run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
+        rfonts.set(qn(attr), name)
+
+
+def _add_page_number_footer(section) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    section.different_first_page_header_footer = True
+    footer = section.footer
+    p = footer.paragraphs[0]
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    run = p.add_run()
+    _set_run_font(run, "Times New Roman", 12)
+    for tag, attrs, text in (
+        ("w:fldChar", {"w:fldCharType": "begin"}, None),
+        ("w:instrText", {"xml:space": "preserve"}, " PAGE "),
+        ("w:fldChar", {"w:fldCharType": "separate"}, None),
+        ("w:fldChar", {"w:fldCharType": "end"}, None),
+    ):
+        el = OxmlElement(tag)
+        for k, v in attrs.items():
+            el.set(qn(k), v)
+        if text is not None:
+            el.text = text
+        run._r.append(el)
+
+
+def _clear_table_borders(table) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    tbl_pr = table._tbl.tblPr
+    borders = tbl_pr.find(qn("w:tblBorders"))
+    if borders is not None:
+        tbl_pr.remove(borders)
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{side}")
+        el.set(qn("w:val"), "none")
+        borders.append(el)
+    tbl_pr.append(borders)
 
 
 def export_docx(rec: Recording) -> bytes:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Cm, Pt
 
+    russian = _is_russian(rec)
     doc = Document()
-    style = doc.styles["Normal"]
-    style.font.name = "Times New Roman"
-    style.font.size = Pt(12)
 
+    # Texnik izlardan toza rasmiy hujjat xususiyatlari
+    props = doc.core_properties
+    props.author = (rec.secretary or "").strip()
+    props.last_modified_by = (rec.secretary or "").strip()
+    props.comments = ""
+    props.title = "ПРОТОКОЛ СУДЕБНОГО ЗАСЕДАНИЯ" if russian else "SUD MAJLISI BAYONNOMASI"
+
+    # A4 sahifa va rasmiy sud hoshiyalari (chapdan tikish uchun 3.0 sm)
+    section = doc.sections[0]
+    section.page_width = Cm(21.0)
+    section.page_height = Cm(29.7)
+    section.top_margin = Cm(2.0)
+    section.bottom_margin = Cm(2.0)
+    section.left_margin = Cm(3.0)
+    section.right_margin = Cm(1.5)
+    _add_page_number_footer(section)
+
+    normal = doc.styles["Normal"]
+    _set_run_font(normal, "Times New Roman", 14)
+    normal.paragraph_format.line_spacing = 1.5
+    normal.paragraph_format.space_after = Pt(6)
+    normal.paragraph_format.space_before = Pt(0)
+
+    # Sarlavha
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run("SUD MAJLISI BAYONNOMASI")
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(6 if (rec.case_number or "").strip() else 14)
+    p.paragraph_format.line_spacing = 1.15
+    r = p.add_run("ПРОТОКОЛ СУДЕБНОГО ЗАСЕДАНИЯ" if russian else "SUD MAJLISI BAYONNOMASI")
     r.bold = True
-    r.font.size = Pt(14)
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run("(loyiha)")
-    r.italic = True
+    _set_run_font(r, "Times New Roman", 14)
 
-    if rec.title:
-        p = doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.add_run(rec.title).bold = True
+    if (rec.case_number or "").strip():
+        sub = doc.add_paragraph()
+        sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        sub.paragraph_format.space_after = Pt(14)
+        sub.paragraph_format.line_spacing = 1.15
+        prefix = "Дело №" if russian else "Ish №"
+        sr = sub.add_run(f"{prefix} {rec.case_number.strip()}")
+        sr.bold = True
+        _set_run_font(sr, "Times New Roman", 14)
 
-    rows = _header_rows(rec)
-    if rows:
-        t = doc.add_table(rows=0, cols=2)
-        t.style = "Table Grid"
-        for k, v in rows:
-            cells = t.add_row().cells
-            cells[0].text = k
-            cells[1].text = v
-            cells[0].paragraphs[0].runs[0].bold = True
+    # Kirish qismi (tabiiy proza shaklida)
+    for text in _opening_paragraphs(rec, russian=russian):
+        op = doc.add_paragraph()
+        op.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        op.paragraph_format.first_line_indent = Cm(1.25)
+        op.paragraph_format.line_spacing = 1.5
+        op.paragraph_format.space_after = Pt(6)
+        run = op.add_run(text)
+        _set_run_font(run, "Times New Roman", 14)
 
-    doc.add_paragraph()
-    h = doc.add_paragraph()
-    h.add_run("MAJLIS BAYONI").bold = True
+    # Majlis bayoni — gapiruvchilar bo'yicha ravon xatboshilar
+    for turn in _turns(rec):
+        sp = doc.add_paragraph()
+        sp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        sp.paragraph_format.first_line_indent = Cm(1.25)
+        sp.paragraph_format.space_before = Pt(8)
+        sp.paragraph_format.space_after = Pt(2)
+        sp.paragraph_format.line_spacing = 1.5
+        sp.paragraph_format.keep_with_next = True
+        srun = sp.add_run(f"{turn['name']}:")
+        srun.bold = True
+        srun.underline = True
+        _set_run_font(srun, "Times New Roman", 14)
 
-    for b in _blocks(rec):
-        p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(6)
-        rt = p.add_run(f"[{fmt_time(b['start'])}] ")
-        rt.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
-        rt.font.size = Pt(10)
-        p.add_run(f"{b['name']}: ").bold = True
-        p.add_run(" ".join(b["texts"]))
-        if not b["verified"]:
-            rm = p.add_run("  [tekshirilmagan]")
-            rm.italic = True
-            rm.font.size = Pt(9)
-            rm.font.color.rgb = RGBColor(0xB0, 0x40, 0x00)
+        paras = _split_paragraphs(" ".join(turn["texts"]))
+        for idx, para in enumerate(paras):
+            tp = doc.add_paragraph()
+            tp.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            tp.paragraph_format.first_line_indent = Cm(1.25)
+            tp.paragraph_format.line_spacing = 1.5
+            tp.paragraph_format.space_after = Pt(6)
+            prefix = "— " if idx == 0 else ""
+            trun = tp.add_run(f"{prefix}{para}")
+            _set_run_font(trun, "Times New Roman", 14)
 
-    fact_rows = _facts(rec)
-    if fact_rows:
-        doc.add_paragraph()
-        h = doc.add_paragraph()
-        h.add_run("MAJLISDA TILGA OLINGAN MUHIM MA'LUMOTLAR").bold = True
-        t = doc.add_table(rows=1, cols=4)
-        t.style = "Table Grid"
-        for cell, title in zip(t.rows[0].cells, ("Audio vaqti", "Turi", "Qiymati", "Kim aytdi")):
-            cell.text = title
-            cell.paragraphs[0].runs[0].bold = True
-        for row in fact_rows:
-            cells = t.add_row().cells
-            for cell, value in zip(cells, row):
-                cell.text = value
+    # Rasmiy imzolar bloki
+    spacer = doc.add_paragraph()
+    spacer.paragraph_format.space_before = Pt(18)
+    spacer.paragraph_format.space_after = Pt(0)
 
-    total, verified = _stats(rec)
-    doc.add_paragraph()
-    doc.add_paragraph(f"Audio bilan tekshirilgan jumlalar: {verified} / {total}")
-    doc.add_paragraph(f"Kotib tomonidan kiritilgan tahrirlar: {_edits(rec)} (to'liq tarix tizimda saqlanadi)")
-    doc.add_paragraph(f"Tayyorlangan vaqt: {timezone.localtime().strftime('%d.%m.%Y %H:%M')}")
-    p = doc.add_paragraph()
-    r = p.add_run(DISCLAIMER)
-    r.italic = True
-    r.font.size = Pt(9)
-    doc.add_paragraph()
-    doc.add_paragraph("Raislik qiluvchi: ____________________")
-    doc.add_paragraph("Sud majlisi kotibi: ____________________")
+    sig = doc.add_table(rows=2, cols=2)
+    sig.autofit = False
+    _clear_table_borders(sig)
+
+    judge_label = "Председательствующий судья" if russian else "Raislik etuvchi sudya"
+    sec_label = "Секретарь судебного заседания" if russian else "Sud majlisi kotibi"
+    judge_name = (rec.presiding_judge or "").strip()
+    sec_name = (rec.secretary or "").strip()
+
+    rows_data = [
+        (judge_label, f"__________________   {judge_name}".rstrip()),
+        (sec_label, f"__________________   {sec_name}".rstrip()),
+    ]
+    for r_idx, (left, right) in enumerate(rows_data):
+        row = sig.rows[r_idx]
+        c0, c1 = row.cells[0], row.cells[1]
+        c0.width = Cm(8.5)
+        c1.width = Cm(8.0)
+
+        p0 = c0.paragraphs[0]
+        p0.paragraph_format.space_before = Pt(10)
+        p0.paragraph_format.space_after = Pt(6)
+        p0.paragraph_format.line_spacing = 1.15
+        r0 = p0.add_run(left)
+        r0.bold = True
+        r0.italic = True
+        _set_run_font(r0, "Times New Roman", 14)
+
+        p1 = c1.paragraphs[0]
+        p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p1.paragraph_format.space_before = Pt(10)
+        p1.paragraph_format.space_after = Pt(6)
+        p1.paragraph_format.line_spacing = 1.15
+        r1 = p1.add_run(right)
+        _set_run_font(r1, "Times New Roman", 14)
 
     buf = io.BytesIO()
     doc.save(buf)

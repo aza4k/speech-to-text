@@ -14,7 +14,19 @@ export default function Player({ audioRef, src, duration, peaks, utterances, spe
   const [hover, setHover] = useState(null);
   const canvas = useRef(null);
   const wrap = useRef(null);
+  const pendingSeekRef = useRef(null);
   const total = dur || duration || 1;
+
+  useEffect(() => {
+    setT(0);
+    setPlaying(false);
+    setDur(duration || 0);
+    pendingSeekRef.current = null;
+  }, [src]);
+
+  useEffect(() => {
+    if (duration > 0 && dur === 0) setDur(duration);
+  }, [duration, dur]);
 
   useEffect(() => {
     const a = audioRef.current;
@@ -22,20 +34,39 @@ export default function Player({ audioRef, src, duration, peaks, utterances, spe
     const onTime = () => setT(a.currentTime);
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
-    const onMeta = () => isFinite(a.duration) && a.duration > 0 && setDur(a.duration);
+    const onEnded = () => {
+      setPlaying(false);
+      if (isFinite(a.duration) && a.duration > 0) setT(a.duration);
+    };
+    const syncDurAndPending = () => {
+      if (isFinite(a.duration) && a.duration > 0) setDur(a.duration);
+      if (pendingSeekRef.current !== null && a.readyState >= 1) {
+        const cap = isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration - 0.05) : pendingSeekRef.current;
+        const target = Math.min(Math.max(pendingSeekRef.current, 0), cap);
+        pendingSeekRef.current = null;
+        a.currentTime = target;
+        setT(target);
+      }
+    };
     a.addEventListener("timeupdate", onTime);
     a.addEventListener("seeked", onTime);
     a.addEventListener("play", onPlay);
     a.addEventListener("pause", onPause);
-    a.addEventListener("loadedmetadata", onMeta);
+    a.addEventListener("ended", onEnded);
+    a.addEventListener("loadedmetadata", syncDurAndPending);
+    a.addEventListener("durationchange", syncDurAndPending);
+    a.addEventListener("canplay", syncDurAndPending);
     return () => {
       a.removeEventListener("timeupdate", onTime);
       a.removeEventListener("seeked", onTime);
       a.removeEventListener("play", onPlay);
       a.removeEventListener("pause", onPause);
-      a.removeEventListener("loadedmetadata", onMeta);
+      a.removeEventListener("ended", onEnded);
+      a.removeEventListener("loadedmetadata", syncDurAndPending);
+      a.removeEventListener("durationchange", syncDurAndPending);
+      a.removeEventListener("canplay", syncDurAndPending);
     };
-  }, [audioRef]);
+  }, [audioRef, src]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = rate;
@@ -50,13 +81,33 @@ export default function Player({ audioRef, src, duration, peaks, utterances, spe
     return { x: e.clientX - r.left, t: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * total };
   };
   const jump = (sec) => {
+    const a = audioRef.current;
+    if (!a) return;
     onUserAction?.();
-    audioRef.current.currentTime = Math.min(Math.max(sec, 0), total);
+    const maxDur = isFinite(a.duration) && a.duration > 0 ? a.duration : total;
+    const target = Math.min(Math.max(sec, 0), Math.max(0, maxDur - 0.05));
+    if (a.readyState < 1) {
+      pendingSeekRef.current = target;
+      setT(target);
+      return;
+    }
+    pendingSeekRef.current = null;
+    a.currentTime = target;
+    setT(target);
   };
   const toggle = () => {
     const a = audioRef.current;
+    if (!a) return;
     onUserAction?.();
-    a.paused ? a.play().catch(() => {}) : a.pause();
+    if (a.paused) {
+      if (a.ended) {
+        a.currentTime = 0;
+        setT(0);
+      }
+      a.play().catch(() => {});
+    } else {
+      a.pause();
+    }
   };
 
   return (

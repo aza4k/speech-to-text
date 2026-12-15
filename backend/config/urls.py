@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.urls import include, path, re_path
+from django.views.generic import RedirectView
 from rest_framework.routers import DefaultRouter
 
 from protocol import views
@@ -12,6 +13,7 @@ router.register("voices", views.VoiceProfileViewSet, basename="voice")
 router.register("live", views.LiveSessionViewSet, basename="live")
 
 urlpatterns = [
+    path("admin", RedirectView.as_view(url="/admin/", permanent=False)),
     path("admin/", admin.site.urls),
     path("api/auth/csrf/", views.csrf),
     path("api/auth/login/", views.login_view),
@@ -22,5 +24,5 @@ urlpatterns = [
     path("api/search/", views.global_search),
     path("api/", include(router.urls)),
     # Qolgan barcha yo'llar — React ilovasi (client-side routing)
-    re_path(r"^(?!api/|admin/|static/|assets/).*$", views.spa_index),
+    re_path(r"^(?!api(?:/|$)|admin(?:/|$)|static/|assets/).*$", views.spa_index),
 ]

@@ -107,6 +107,38 @@ export function fmtDuration(sec) {
   return h ? `${h} soat ${m} daq` : `${m} daq`;
 }
 
+export function fmtExactDuration(sec) {
+  if (sec == null || sec <= 0) return "—";
+  const n = Number(sec);
+  if (n < 60) {
+    return `${Number.isInteger(n) ? n : Number(n.toFixed(1))} s`;
+  }
+  const total = Math.round(n);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return m ? `${h} soat ${m} daq` : `${h} soat`;
+  return s ? `${m} daq ${s} s` : `${m} daq`;
+}
+
+export function fmtNumber(n) {
+  if (n == null || Number.isNaN(Number(n))) return "—";
+  return Math.round(Number(n))
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+export const STAGE_LABELS = {
+  playback: "Audio tayyorlash",
+  load_audio: "Audioni o'qish",
+  diarize: "Gapiruvchilarni ajratish",
+  transcribe: "Nutqni tanish",
+  transcribe_diarize: "Nutq va gapiruvchilar",
+  refine: "Imlo va tahrir",
+  voices: "Ovoz izlari",
+  save: "Bazaga saqlash",
+};
+
 const MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 
 export function fmtDate(value) {

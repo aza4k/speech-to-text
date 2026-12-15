@@ -30,11 +30,12 @@ def get_extractor(model_path: str, threads: int = 2):
         return _extractor
 
 
-def collect(audio: np.ndarray, spans: list[tuple[float, float]], max_seconds: float = MAX_SECONDS) -> np.ndarray:
+def collect(audio: np.ndarray, spans: list[tuple[float, float]], max_seconds: float = MAX_SECONDS,
+            min_seg: float = 0.8) -> np.ndarray:
     """Berilgan vaqt oraliqlaridagi audioni birlashtiradi (eng uzun bo'laklardan boshlab)."""
     parts, total = [], 0.0
     for s, e in sorted(spans, key=lambda x: x[0] - x[1]):  # uzunidan qisqasiga
-        if e - s < 0.8:
+        if e - s < min_seg:
             continue
         a, b = int(s * SR), int(e * SR)
         parts.append(audio[a:b])
@@ -44,8 +45,8 @@ def collect(audio: np.ndarray, spans: list[tuple[float, float]], max_seconds: fl
     return np.concatenate(parts) if parts else np.zeros(0, np.float32)
 
 
-def embed(model_path: str, samples: np.ndarray) -> list[float] | None:
-    if samples.size < MIN_SECONDS * SR:
+def embed(model_path: str, samples: np.ndarray, min_seconds: float = MIN_SECONDS) -> list[float] | None:
+    if samples.size < min_seconds * SR:
         return None
     ext = get_extractor(model_path)
     stream = ext.create_stream()

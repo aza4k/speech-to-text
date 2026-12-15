@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, AudioLines, Clock3, FileText, Mic, Sparkles, Upload } from "lucide-react";
+import { ArrowRight, AudioLines, BarChart3, Clock3, FileText, Mic, Upload } from "lucide-react";
 import { useApp } from "../App.jsx";
 import { greeting } from "../api.js";
 import RecordingCard from "../components/RecordingCard.jsx";
@@ -42,7 +42,11 @@ export default function Home() {
 
           <div className="activity glass">
             <div className="activity-head">
-              <Sparkles size={16} /> Haftalik faollik
+              <BarChart3 size={16} /> Haftalik faollik
+              <div className="spacer" />
+              <Link to="/stats" className="link" style={{ fontSize: 13, fontWeight: 600, color: "var(--green-800)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                Statistika <ArrowRight size={14} />
+              </Link>
             </div>
             <div className="tiles">
               <div className="tile">

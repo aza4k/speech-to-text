@@ -10,6 +10,7 @@ import RecordingsPage from "./pages/Recordings.jsx";
 import RecordingView from "./pages/RecordingView.jsx";
 import SearchPage from "./pages/Search.jsx";
 import Settings from "./pages/Settings.jsx";
+import StatsPage from "./pages/Stats.jsx";
 
 const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
@@ -87,6 +88,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/recordings" element={<RecordingsPage />} />
+            <Route path="/stats" element={<StatsPage />} />
             <Route path="/r/:id" element={<RecordingView />} />
             <Route path="/search" element={<SearchPage />} />
             <Route path="/settings" element={<Settings />} />

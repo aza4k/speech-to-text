@@ -50,6 +50,8 @@ class Recording(models.Model):
     error = models.TextField(blank=True)
     detected_language = models.CharField(max_length=8, blank=True)
     processing_seconds = models.FloatField(default=0)
+    processing_started_at = models.DateTimeField(null=True, blank=True)
+    stage_timings = models.JSONField(default=dict, blank=True)
     sha256 = models.CharField("Audio raqamli izi (SHA-256)", max_length=64, blank=True, db_index=True)
     export_count = models.PositiveIntegerField(default=0)
     last_exported_at = models.DateTimeField(null=True, blank=True)

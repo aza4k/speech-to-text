@@ -139,7 +139,8 @@ export default function RecordingView() {
   const seek = useCallback((t, { stopAt = null, play = true } = {}) => {
     const a = audioRef.current;
     if (!a) return;
-    a.currentTime = Math.max(0, t - 0.15);
+    const maxDur = isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration - 0.05) : Infinity;
+    a.currentTime = Math.min(Math.max(0, t - 0.15), maxDur);
     stopAtRef.current = stopAt;
     if (play) a.play().catch(() => {});
   }, []);
@@ -172,9 +173,12 @@ export default function RecordingView() {
         stopAtRef.current = null;
         a.paused ? a.play().catch(() => {}) : a.pause();
       } else if (e.altKey && e.key === "ArrowLeft") {
+        stopAtRef.current = null;
         a.currentTime = Math.max(0, a.currentTime - 5);
       } else if (e.altKey && e.key === "ArrowRight") {
-        a.currentTime = a.currentTime + 5;
+        stopAtRef.current = null;
+        const maxDur = isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration - 0.05) : a.currentTime + 5;
+        a.currentTime = Math.min(a.currentTime + 5, maxDur);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -501,7 +505,7 @@ export default function RecordingView() {
                 </a>
               </div>
               <p className="muted xs" style={{ marginTop: 12 }}>
-                Tekshirilmagan jumlalar hujjatda alohida belgilanadi.
+                Rasmiy bayonnoma shablonida (Times New Roman, 14 pt) yuklab olinadi.
               </p>
             </section>
 
@@ -535,8 +539,6 @@ export default function RecordingView() {
                 <dd>{LANG_LABELS[rec.language]}</dd>
                 <dt>Fayl</dt>
                 <dd title={rec.original_name}>{rec.original_name}</dd>
-                <dt>Ishlov vaqti</dt>
-                <dd>{fmtDuration(rec.processing_seconds)}</dd>
               </dl>
               <div className="row small muted" style={{ marginTop: 14, flexWrap: "wrap", gap: 6 }}>
                 <span className="kbd">Space</span> ijro <span className="kbd">/</span> qidiruv <span className="kbd">Alt ←→</span> 5 s
@@ -577,8 +579,16 @@ function Ring({ value }) {
   );
 }
 
+function detectStepIndex(rec) {
+  const st = (rec.stage || "").toLowerCase();
+  if (st.includes("jumla") || rec.progress >= 95) return 3;
+  if (st.includes("matn") || st.includes("imlo") || st.includes("nutq")) return 2;
+  if (st.includes("gapiruvchi") || rec.progress >= 15) return 1;
+  return 0;
+}
+
 function Processing({ rec }) {
-  const stepIdx = Math.max(0, STEPS.findIndex(([s]) => rec.stage?.startsWith(s.split(" ")[0])));
+  const stepIdx = detectStepIndex(rec);
   return (
     <section className="card processing-card">
       <div className="proc-wave" aria-hidden="true">

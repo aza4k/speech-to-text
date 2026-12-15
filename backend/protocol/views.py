@@ -17,11 +17,11 @@ from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import mixins, permissions, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import BaseParser, FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from . import audit, export, facts, pipeline, textnorm, voice
+from . import audit, export, facts, metrics, pipeline, textnorm, voice
 from .models import AuditEvent, LiveSession, Recording, Speaker, Utterance, VoiceProfile
 from .serializers import (AuditEventSerializer, RecordingCreateSerializer, RecordingDetailSerializer,
                           RecordingListSerializer, SpeakerSerializer, UtteranceSerializer, VoiceProfileSerializer)
@@ -108,16 +108,19 @@ def _own_recordings(request):
 
 @api_view(["GET"])
 def stats(request):
-    """Bosh sahifadagi «Haftalik faollik» kartasi uchun."""
+    """Bosh sahifadagi «Haftalik faollik» kartasi va Statistika sahifasi uchun."""
     qs = _own_recordings(request)
     week = qs.filter(created_at__gte=timezone.now() - timedelta(days=7))
     agg = week.aggregate(n=Count("id"), secs=Sum("duration"), exported=Count("id", filter=Q(export_count__gt=0)))
+    benchmark, recordings_bench = metrics.aggregate_benchmark(qs)
     return Response({
         "week": {"recordings": agg["n"], "minutes": round((agg["secs"] or 0) / 60), "protocols": agg["exported"]},
         "total": {
             "recordings": qs.count(),
             "processing": qs.filter(status__in=[Recording.Status.PENDING, Recording.Status.PROCESSING]).count(),
         },
+        "benchmark": benchmark,
+        "recordings": recordings_bench,
     })
 
 
@@ -223,6 +226,17 @@ class RecordingViewSet(viewsets.ModelViewSet):
             return RecordingListSerializer
         return RecordingDetailSerializer
 
+    def list(self, request, *args, **kwargs):
+        qs = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(qs)
+        recs = list(page if page is not None else qs)
+        ctx = self.get_serializer_context()
+        ctx["word_counts"] = metrics.word_counts_for_ids([r.pk for r in recs])
+        ser = RecordingListSerializer(recs, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(ser.data)
+        return Response(ser.data)
+
     def create(self, request, *args, **kwargs):
         ser = self.get_serializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -264,9 +278,14 @@ class RecordingViewSet(viewsets.ModelViewSet):
         rec = self.get_object()
         if rec.playback_file:
             path = Path(settings.MEDIA_ROOT) / rec.playback_file
-            ctype = "audio/mpeg"
         else:  # hali qayta ishlanmagan — asl faylni beramiz
             path = Path(rec.original_file.path)
+        ext = path.suffix.lower()
+        if ext in (".m4a", ".mp4"):
+            ctype = "audio/mp4"
+        elif ext == ".mp3":
+            ctype = "audio/mpeg"
+        else:
             ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if not path.exists():
             raise Http404
@@ -300,6 +319,9 @@ class RecordingViewSet(viewsets.ModelViewSet):
         rec.progress = 0
         rec.stage = "Navbatda"
         rec.error = ""
+        rec.processing_started_at = None
+        rec.processing_seconds = 0
+        rec.stage_timings = {}
         rec.save()
         audit.log(rec, request.user, AuditEvent.Action.REPROCESS,
                   after={"language": rec.language, "num_speakers": rec.num_speakers})
@@ -554,6 +576,16 @@ def _live_payload(sess: LiveSession) -> dict:
     }
 
 
+class RawAudioParser(BaseParser):
+    """Jonli rejim PCM bo'laklari (application/octet-stream). Busiz DRF CSRF tekshiruvi paytida
+    request.POST ni o'qiydi va noma'lum Content-Type uchun 415 qaytaradi."""
+
+    media_type = "application/octet-stream"
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        return stream.read() if stream is not None else b""
+
+
 class LiveSessionViewSet(viewsets.ViewSet):
     """Jonli rejim: POST /api/live/ — boshlash; POST /api/live/{id}/audio/?offset=N — PCM bo'lak (16 kHz, int16);
     GET /api/live/{id}/ — matn; POST /api/live/{id}/finish/ — yakunlash."""
@@ -579,13 +611,13 @@ class LiveSessionViewSet(viewsets.ViewSet):
     def retrieve(self, request, pk=None):
         return Response(_live_payload(self._get(request, pk)))
 
-    @action(detail=True, methods=["post"])
+    @action(detail=True, methods=["post"], parser_classes=[RawAudioParser])
     def audio(self, request, pk=None):
         """Bo'laklar tartib bilan keladi; `offset` — shu bo'lak boshining bayt o'rni (takror yuborish xavfsiz)."""
         sess = self._get(request, pk)
         if sess.status != LiveSession.Status.ACTIVE:
             return Response({"detail": "Sessiya yakunlangan."}, status=status.HTTP_409_CONFLICT)
-        data = request.body
+        data = request.data if isinstance(request.data, (bytes, bytearray)) else b""
         if len(data) % 2:
             return Response({"detail": "PCM int16 kutilgan."}, status=status.HTTP_400_BAD_REQUEST)
         try:

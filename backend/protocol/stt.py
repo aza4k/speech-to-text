@@ -184,21 +184,33 @@ def collapse_repeats(words, max_n: int = 4, min_rep: int = 3):
     return out
 
 
-def decode(engine: Engine, clip: np.ndarray, lang: str, fast: bool = False) -> list[DWord]:
-    model = engine.model_for(lang)
+def _run(model, clip, lang, fast, beam, hotwords, prompt):
     segments, _ = model.transcribe(
         clip,
         language=lang,
-        beam_size=1 if fast else engine.beam,
+        beam_size=1 if fast else beam,
         word_timestamps=True,
         vad_filter=False,  # bo'lak allaqachon nutq
         condition_on_previous_text=False,
         temperature=[0.0] if fast else [0.0, 0.4],
         hallucination_silence_threshold=None if fast else 1.5,
         no_speech_threshold=0.6,
-        hotwords=(engine.hotwords.get(lang) or None),
-        initial_prompt=(engine.prompts.get(lang) or None),
+        hotwords=hotwords,
+        initial_prompt=prompt,
     )
+    return list(segments)
+
+
+def decode(engine: Engine, clip: np.ndarray, lang: str, fast: bool = False) -> list[DWord]:
+    model = engine.model_for(lang)
+    # O'zbekchaga fine-tune qilingan model hotwords bilan butunlay bo'sh natija qaytaradi
+    # (sinovda: 14 so'z → 0 so'z). Shuning uchun hotwords faqat asl ko'p tilli modelga beriladi.
+    hot = None if model is engine.uz_model else (engine.hotwords.get(lang) or None)
+    prompt = engine.prompts.get(lang) or None
+    segments = _run(model, clip, lang, fast, engine.beam, hot, prompt)
+    if hot and not any((s.words or []) for s in segments):
+        log.warning("Hotwords bilan bo'sh natija (%s) — hotwordsiz qayta dekodlanmoqda", lang)
+        segments = _run(model, clip, lang, fast, engine.beam, None, prompt)
     out: list[DWord] = []
     for seg in segments:
         if seg.no_speech_prob > 0.8 and seg.avg_logprob < -0.8:

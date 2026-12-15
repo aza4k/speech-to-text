@@ -49,6 +49,12 @@ class Command(BaseCommand):
         signal.signal(signal.SIGTERM, _stop)
         signal.signal(signal.SIGINT, _stop)
 
+        if settings.AIP_STT_ENGINE == "gemini":
+            from protocol import gemini_live
+
+            gemini_live.run_forever(poll=opts["poll"], stop_flag=stop)
+            return
+
         proc = live.LiveProcessor(stt.Engine.from_cfg(live_config()))
         log.info("Jonli rejim jarayoni ishga tushdi")
         while not stop["flag"]:

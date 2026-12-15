@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { AlertCircle, Bell, CheckCheck, FileCheck2, History, Loader2, LogOut, Search, Settings, ShieldCheck } from "lucide-react";
+import { AlertCircle, BarChart3, Bell, CheckCheck, FileCheck2, History, Loader2, LogOut, Search, Settings, ShieldCheck } from "lucide-react";
 import { useApp } from "../App.jsx";
 import { api, fmtRelative, initials } from "../api.js";
 import { Brand } from "./ui.jsx";
@@ -117,6 +117,9 @@ export function TopBar() {
               <span className="muted xs">@{user.username}</span>
             </div>
             <div className="sep" />
+            <Link to="/stats">
+              <BarChart3 size={17} /> Statistika va tezlik
+            </Link>
             <Link to="/settings">
               <Settings size={17} /> Sozlamalar
             </Link>
@@ -140,6 +143,7 @@ export function Dock() {
   const items = [
     { to: "/record", label: "Yozib olish", rec: true },
     { to: "/recordings", label: "Yozuvlar", icon: History },
+    { to: "/stats", label: "Statistika", icon: BarChart3 },
     { to: "/search", label: "Qidiruv", icon: Search },
     { to: "/settings", label: "Sozlamalar", icon: Settings },
   ];

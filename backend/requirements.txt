@@ -6,3 +6,4 @@ faster-whisper>=1.2,<2
 sherpa-onnx==2.0.3
 numpy>=2
 python-docx>=1.1
+google-genai>=3.8.0

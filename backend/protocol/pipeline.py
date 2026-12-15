@@ -9,6 +9,8 @@ import logging
 import re
 import subprocess
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -79,16 +81,18 @@ def write_peaks(src: Path, dst: Path, bins: int = 1200) -> list[float]:
 
 
 def make_playback(src: Path, dst: Path) -> None:
-    """Brauzerda aniq vaqtga o'tish (seek) uchun CBR MP3 yaratadi.
-
-    VBR MP3 da brauzer vaqtni taxmin qiladi va jumla boshiga noaniq o'tadi,
-    shuning uchun doimiy bitreyt (CBR) ishlatamiz.
-    """
-    proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "24000",
-         "-c:a", "libmp3lame", "-b:a", "48k", "-write_xing", "0", str(dst)],
-        capture_output=True,
-    )
+    """Brauzerda istalgan joyga (0%..99.9%) aniq o'tish (seek) uchun fast-start M4A (yoki CBR MP3) yaratadi."""
+    if dst.suffix.lower() == ".mp3":
+        cmd = [
+            "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-vn", "-map_metadata", "-1",
+            "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "64k", "-write_xing", "1", str(dst),
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-vn", "-map_metadata", "-1",
+            "-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(dst),
+        ]
+    proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         raise RuntimeError("Audio konvertatsiya xatosi: " + proc.stderr.decode(errors="ignore")[-500:])
 
@@ -153,9 +157,90 @@ class PipelineResult:
     speakers: list[int]
     utterances: list[Utt]
     voices: dict = field(default_factory=dict)  # speaker -> (embedding, seconds)
+    timings: dict = field(default_factory=dict)  # bosqich -> soniyalar
 
 
 # ---------------------------------------------------------------- bosqichlar
+
+def merge_similar_speakers(
+    turns: list[tuple[float, float, int]],
+    audio: np.ndarray,
+    cfg: dict,
+    sim_threshold: float = 0.68,
+    ghost_seconds: float = 1.8,
+    ghost_sim: float = 0.40,
+) -> list[tuple[float, float, int]]:
+    """Diarizatsiya bir kishini ikkiga bo'lib yuborgan bo'lsa, ERes2Net ovoz izi bo'yicha birlashtiradi."""
+    if cfg.get("num_speakers") or not cfg.get("emb_model") or len({t[2] for t in turns}) < 2:
+        return turns
+
+    from . import voice
+
+    embed_fn = cfg.get("embed_fn") or (
+        lambda spans: voice.embed(cfg["emb_model"], voice.collect(audio, spans, min_seg=0.35), min_seconds=1.2)
+    )
+    by_spk: dict[int, list[tuple[float, float]]] = {}
+    for s, e, spk in turns:
+        by_spk.setdefault(spk, []).append((s, e))
+
+    secs = {spk: sum(e - s for s, e in spans) for spk, spans in by_spk.items()}
+    embs: dict[int, list[float] | None] = {}
+    for spk, spans in by_spk.items():
+        try:
+            embs[spk] = embed_fn(spans)
+        except Exception:  # noqa: BLE001
+            embs[spk] = None
+
+    parent = {spk: spk for spk in by_spk}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    merged_count = 0
+    while True:
+        roots = [spk for spk in by_spk if find(spk) == spk and embs.get(spk) is not None]
+        if len(roots) < 2:
+            break
+        best_pair, best_sim = None, -1.0
+        for i, a in enumerate(roots):
+            for b in roots[i + 1 :]:
+                sim = voice.similarity(embs[a], embs[b])
+                if sim > best_sim:
+                    best_sim = sim
+                    best_pair = (a, b)
+        if not best_pair or best_sim < sim_threshold:
+            break
+        a, b = best_pair
+        keep, drop = (a, b) if secs[a] >= secs[b] else (b, a)
+        parent[drop] = keep
+        by_spk[keep].extend(by_spk[drop])
+        secs[keep] += secs[drop]
+        merged_count += 1
+        try:
+            embs[keep] = embed_fn(by_spk[keep])
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 30 s dan uzun audiolarda juda qisqa (ghost) klasterlarni yaqin asosiy gapiruvchiga qo'shamiz
+    duration = len(audio) / SR
+    if duration >= 30.0:
+        mains = [spk for spk in by_spk if find(spk) == spk and secs[spk] >= 4.0 and embs.get(spk) is not None]
+        if mains:
+            for spk in list(by_spk):
+                if find(spk) != spk or secs[spk] >= ghost_seconds or embs.get(spk) is None:
+                    continue
+                best_main = max(mains, key=lambda m: voice.similarity(embs[spk], embs[m]))
+                if voice.similarity(embs[spk], embs[best_main]) >= ghost_sim:
+                    parent[spk] = best_main
+                    merged_count += 1
+
+    if merged_count:
+        log.info("Ovoz izi bo'yicha %d ta o'xshash gapiruvchi klasteri birlashtirildi", merged_count)
+    return [(s, e, find(spk)) for s, e, spk in turns]
+
 
 def diarize(audio: np.ndarray, cfg: dict, progress: ProgressFn) -> list[tuple[float, float, int]]:
     sd = get_diarizer(cfg["seg_model"], cfg["emb_model"], cfg.get("num_speakers"), cfg["threshold"], cfg["threads"])
@@ -204,7 +289,12 @@ collapse_repeats = stt.collapse_repeats  # orqaga moslik (testlar va eski import
 
 def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]], cfg: dict,
                       progress: ProgressFn) -> tuple[list["Word"], list[tuple[float, float, str]], str]:
-    """Har bir bo'lakni tilini aniqlab (uz/ru), mos modelda matnga aylantiradi. Batafsil: stt.py."""
+    """Har bir bo'lakni tilini aniqlab (uz/ru), mos modelda matnga aylantiradi. Batafsil: stt.py / gemini_stt.py."""
+    if cfg.get("stt_engine") == "gemini":
+        from . import gemini_stt
+
+        return gemini_stt.transcribe_chunks(audio, chunks, cfg, progress)
+
     engine = stt.Engine.from_cfg(cfg)
     duration = len(audio) / SR
     forced = cfg.get("language") if cfg.get("language") in ALLOWED_LANGS else None
@@ -237,7 +327,9 @@ def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]],
 SENT_END = (".", "?", "!", "…")
 
 
-def group_utterances(words: list[Word], seg_langs: list[tuple], max_len: float = 25.0, pause: float = 1.2) -> list[Utt]:
+def group_utterances(
+    words: list[Word], seg_langs: list[tuple], max_len: float = 25.0, pause: float = 1.2, default_lang: str = "",
+) -> list[Utt]:
     """So'zlarni jumlalarga yig'adi: gapiruvchi almashsa, uzun pauza bo'lsa yoki
     jumla tugab, bo'lak juda uzun bo'lsa — yangi jumla boshlanadi."""
     utts: list[Utt] = []
@@ -255,13 +347,18 @@ def group_utterances(words: list[Word], seg_langs: list[tuple], max_len: float =
             utts.append(cur)
         cur.words.append(w)
         cur.end = max(cur.end, w.e)
-    # har bir jumlaning tili — u tushgan whisper segmentining tili
+    # har bir jumlaning tili — u tushgan segment (yoki eng yaqin segment) tili
     for u in utts:
         mid = (u.start + u.end) / 2
         for s, e, lang in seg_langs:
-            if s - 0.5 <= mid <= e + 0.5:
+            if s - 0.5 <= mid <= e + 0.5 and lang:
                 u.language = lang
                 break
+        if not u.language and seg_langs:
+            nearest = min(seg_langs, key=lambda seg: abs(mid - (seg[0] + seg[1]) / 2))
+            u.language = nearest[2] or default_lang
+        if not u.language:
+            u.language = default_lang
     return utts
 
 
@@ -312,23 +409,73 @@ def relabel(utts: list[Utt]) -> list[int]:
 
 
 def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineResult:
+    timings: dict[str, float] = {}
     progress(2, "Audio tayyorlanmoqda")
+    t_load = time.monotonic()
     audio = load_audio(audio_path)
+    timings["load_audio"] = round(time.monotonic() - t_load, 1)
     duration = len(audio) / SR
+    cfg_run = dict(cfg, audio_path=Path(audio_path))
 
-    turns = diarize(audio, cfg, progress)
-    log.info("Diarizatsiya: %d bo'lak, %d gapiruvchi", len(turns), len({t[2] for t in turns}))
-    if not turns:  # nutq topilmadi yoki diarizatsiya ishlamadi — butun audio bitta gapiruvchi
-        turns = [(0.0, duration, 0)]
+    words = chunk_langs = lang = None
+    if cfg_run.get("stt_engine") == "gemini" and cfg_run.get("gemini_mode", "verbatim") != "smart":
+        from . import gemini_stt
 
-    progress(30, "Nutq matnga aylantirilmoqda")
-    chunks = make_chunks(turns, duration)
-    words, chunk_langs, lang = transcribe_chunks(audio, chunks, cfg, progress)
+        progress(10, "Nutq va gapiruvchilar aniqlanmoqda")
+        t_td = time.monotonic()
+        res = gemini_stt.transcribe_with_diarization(audio, cfg_run, progress)
+        if res is not None:
+            words, chunk_langs, lang = res
+            timings["transcribe_diarize"] = round(time.monotonic() - t_td, 1)
+
+    if words is None:
+        if cfg_run.get("stt_engine") == "gemini" and duration <= 24 * 60.0:
+            from . import gemini_stt
+
+            t_td = time.monotonic()
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_diar = pool.submit(diarize, audio, cfg_run, progress)
+                f_stt = pool.submit(gemini_stt.transcribe_full_audio, audio, cfg_run)
+                turns = f_diar.result()
+                dwords, _ = f_stt.result()
+
+            log.info("Diarizatsiya: %d bo'lak, %d gapiruvchi", len(turns), len({t[2] for t in turns}))
+            turns = merge_similar_speakers(turns, audio, cfg_run) if turns else [(0.0, duration, 0)]
+            chunks = make_chunks(turns, duration)
+            words, chunk_langs, lang = gemini_stt.align_words_to_chunks(dwords, chunks, cfg_run)
+            timings["transcribe_diarize"] = round(time.monotonic() - t_td, 1)
+        else:
+            t_d = time.monotonic()
+            turns = diarize(audio, cfg_run, progress)
+            log.info("Diarizatsiya: %d bo'lak, %d gapiruvchi", len(turns), len({t[2] for t in turns}))
+            turns = merge_similar_speakers(turns, audio, cfg_run) if turns else [(0.0, duration, 0)]
+            timings["diarize"] = round(time.monotonic() - t_d, 1)
+
+            progress(30, "Nutq matnga aylantirilmoqda")
+            chunks = make_chunks(turns, duration)
+            t_tr = time.monotonic()
+            words, chunk_langs, lang = transcribe_chunks(audio, chunks, cfg_run, progress)
+            timings["transcribe"] = round(time.monotonic() - t_tr, 1)
 
     progress(97, "Jumlalar tuzilmoqda")
-    utts = group_utterances(words, chunk_langs)
+    utts = group_utterances(words, chunk_langs, default_lang=lang)
     clean_punctuation(utts)
     utts = [u for u in utts if u.words]
+    if cfg_run.get("stt_engine") == "gemini" and cfg_run.get("gemini_refine") and utts:
+        from . import gemini_stt
+
+        progress(85, "Matn imlosi tekshirilmoqda")
+        t_ref = time.monotonic()
+        gemini_stt.refine_utterances(audio, utts, cfg_run, progress)
+        timings["refine"] = round(time.monotonic() - t_ref, 1)
+        _, forced_lang = gemini_stt.effective_lang_codes(cfg_run)
+        if not forced_lang:
+            totals: dict[str, float] = {}
+            for u in utts:
+                if u.language in ALLOWED_LANGS:
+                    totals[u.language] = totals.get(u.language, 0.0) + max(0.0, u.end - u.start)
+            if totals:
+                lang = max(totals, key=totals.get)
     capitalize_sentences(utts)
     speakers = relabel(utts)
 
@@ -336,6 +483,7 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
     voices = {}
     if cfg.get("emb_model"):
         from . import voice
+        t_v = time.monotonic()
         for spk in speakers:
             spans = [(u.start, u.end) for u in utts if u.speaker == spk]
             secs = sum(e - s for s, e in spans)
@@ -345,4 +493,7 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
                 log.warning("Ovoz izi hisoblanmadi (gapiruvchi %s)", spk)
                 emb = None
             voices[spk] = (emb, round(secs, 1))
-    return PipelineResult(duration=duration, language=lang, speakers=speakers, utterances=utts, voices=voices)
+        timings["voices"] = round(time.monotonic() - t_v, 1)
+    return PipelineResult(
+        duration=duration, language=lang, speakers=speakers, utterances=utts, voices=voices, timings=timings
+    )

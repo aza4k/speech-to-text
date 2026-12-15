@@ -127,6 +127,15 @@ REST_FRAMEWORK = {
 }
 
 # ---- Nutq va gapiruvchi modellari ----
+AIP_STT_ENGINE = os.environ.get("AIP_STT_ENGINE", "local").strip().lower()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+AIP_GEMINI_TRANSCRIBE_MODEL = os.environ.get("AIP_GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
+AIP_GEMINI_LIVE_MODEL = os.environ.get("AIP_GEMINI_LIVE_MODEL", "gemini-3.5-transcribe-live")
+AIP_GEMINI_TRANSCRIBE_MODE = os.environ.get("AIP_GEMINI_TRANSCRIBE_MODE", "verbatim").strip().lower()
+AIP_GEMINI_LANG = os.environ.get("AIP_GEMINI_LANG", "auto").strip().lower()
+AIP_GEMINI_REFINE = os.environ.get("AIP_GEMINI_REFINE", "1") == "1"
+AIP_GEMINI_REFINE_MODEL = os.environ.get("AIP_GEMINI_REFINE_MODEL", "gemini-4-hydrogen")
+
 AIP_STT_MODEL = os.environ.get("AIP_STT_MODEL", str(MODELS_DIR / "stt"))
 AIP_STT_COMPUTE = os.environ.get("AIP_STT_COMPUTE", "int8")
 AIP_STT_THREADS = int(os.environ.get("AIP_STT_THREADS", "4"))
@@ -147,7 +156,11 @@ AIP_DIAR_SEGMENTATION = os.environ.get(
     str(MODELS_DIR / "diar" / "sherpa-onnx-pyannote-segmentation-3-0" / "model.onnx"),
 )
 AIP_DIAR_EMBEDDING = os.environ.get("AIP_DIAR_EMBEDDING", str(MODELS_DIR / "diar" / "embedding.onnx"))
-AIP_DIAR_THRESHOLD = float(os.environ.get("AIP_DIAR_THRESHOLD", "0.6"))
+AIP_DIAR_THRESHOLD = float(os.environ.get("AIP_DIAR_THRESHOLD", "0.72"))
+
+# ---- Samaradorlik (AI vs inson kotib) mezonlari ----
+# Tajribali kotibning o'rtacha yozish tezligi: 80 so'z/daqiqa (kamida audio uzunligicha tinglash vaqti bilan).
+AIP_HUMAN_WPM = int(os.environ.get("AIP_HUMAN_WPM", "80"))
 
 LOGGING = {
     "version": 1,

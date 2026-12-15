@@ -26,9 +26,30 @@ def vocab_names(rec: Recording) -> list[str]:
     return [n for n in names if n]
 
 
+def _vocab_terms(names: list[str], extra: str = "") -> list[str]:
+    import re
+    seen, out = set(), []
+    for n in names + [extra]:
+        for t in re.split(r"[\s,;]+", n or ""):
+            t = t.strip(" .\"'«»()")
+            if len(t) >= 3 and t.lower() not in seen:
+                seen.add(t.lower())
+                out.append(t)
+    return out[:100]
+
+
 def pipeline_config(rec: Recording) -> dict:
-    hotwords, prompts = stt.build_vocab(vocab_names(rec), settings.AIP_HOTWORDS)
+    names = vocab_names(rec)
+    hotwords, prompts = stt.build_vocab(names, settings.AIP_HOTWORDS)
     return {
+        "stt_engine": settings.AIP_STT_ENGINE,
+        "gemini_api_key": settings.GEMINI_API_KEY,
+        "gemini_model": settings.AIP_GEMINI_TRANSCRIBE_MODEL,
+        "gemini_mode": settings.AIP_GEMINI_TRANSCRIBE_MODE,
+        "gemini_lang": settings.AIP_GEMINI_LANG,
+        "gemini_refine": settings.AIP_GEMINI_REFINE,
+        "gemini_refine_model": settings.AIP_GEMINI_REFINE_MODEL,
+        "vocab_terms": _vocab_terms(names, settings.AIP_HOTWORDS),
         "stt_model": settings.AIP_STT_MODEL,
         "stt_model_ru": settings.AIP_STT_MODEL_RU,
         "lid_model": settings.AIP_LID_MODEL,
@@ -63,6 +84,10 @@ class _Progress:
 def process_recording(rec: Recording) -> None:
     t0 = time.monotonic()
     rec_id = rec.pk
+    if not rec.processing_started_at:
+        now = timezone.now()
+        Recording.objects.filter(pk=rec_id, processing_started_at__isnull=True).update(processing_started_at=now)
+        rec.processing_started_at = now
     try:
         src = rec.original_file.path
         work = rec.work_dir
@@ -70,15 +95,18 @@ def process_recording(rec: Recording) -> None:
 
         progress = _Progress(rec_id)
         progress(1, "Audio tayyorlanmoqda")
-        playback = work / "playback.mp3"
+        t_pb0 = time.monotonic()
+        playback = work / "playback.m4a"
         pipeline.make_playback(src, playback)
         try:
             pipeline.write_peaks(playback, work / "peaks.json")
         except Exception:  # noqa: BLE001 — waveform ixtiyoriy
             log.warning("Waveform hisoblanmadi: #%s", rec_id)
+        t_playback = round(time.monotonic() - t_pb0, 1)
 
         result = pipeline.run_pipeline(src, pipeline_config(rec), progress)
 
+        t_save0 = time.monotonic()
         with transaction.atomic():
             # Qayta ishlash paytida yozuv o'chirilgan bo'lsa — qayta yaratmaymiz
             if not Recording.objects.select_for_update().filter(pk=rec_id).exists():
@@ -112,6 +140,11 @@ def process_recording(rec: Recording) -> None:
                 )
                 for n, u in enumerate(result.utterances)
             ])
+            total_secs = round(time.monotonic() - t0, 1)
+            timings = {"playback": t_playback, **(getattr(result, "timings", None) or {})}
+            timings["save"] = round(time.monotonic() - t_save0, 1)
+            timings["total"] = total_secs
+
             rec.playback_file = str(playback.relative_to(settings.MEDIA_ROOT))
             rec.duration = round(result.duration, 2)
             rec.detected_language = result.language or ""
@@ -119,15 +152,17 @@ def process_recording(rec: Recording) -> None:
             rec.progress = 100
             rec.stage = "Tayyor"
             rec.error = ""
-            rec.processing_seconds = round(time.monotonic() - t0, 1)
+            rec.processing_seconds = total_secs
+            rec.stage_timings = timings
             # Faqat worker maydonlarini yangilaymiz: shu paytda kotib o'zgartirgan rekvizitlar ustidan yozilmasin
             rec.save(update_fields=["playback_file", "duration", "detected_language", "status", "progress", "stage",
-                                    "error", "processing_seconds", "updated_at"])
+                                    "error", "processing_seconds", "stage_timings", "updated_at"])
             audit.log(rec, None, AuditEvent.Action.PROCESSED, after={
                 "utterances": len(result.utterances), "speakers": len(result.speakers),
+                "processing_seconds": total_secs, "stage_timings": timings,
                 "recognized": {SPEAKER_LABEL.format(i + 1): p.name for i, (p, _) in names.items()},
             })
-        log.info("Yozuv #%s tayyor: %d jumla, %d gapiruvchi, %.0f s", rec_id, len(result.utterances),
+        log.info("Yozuv #%s tayyor: %d jumla, %d gapiruvchi, %.1f s", rec_id, len(result.utterances),
                  len(result.speakers), rec.processing_seconds)
     except Exception as exc:  # noqa: BLE001 — har qanday xato foydalanuvchiga ko'rsatiladi
         log.error("Yozuv #%s xato: %s\n%s", rec_id, exc, traceback.format_exc())
@@ -187,7 +222,8 @@ def claim_next() -> Recording | None:
         if rec is None:
             return None
         updated = Recording.objects.filter(pk=rec.pk, status=Recording.Status.PENDING).update(
-            status=Recording.Status.PROCESSING, progress=0, stage="Boshlanmoqda", error=""
+            status=Recording.Status.PROCESSING, progress=0, stage="Boshlanmoqda", error="",
+            processing_started_at=timezone.now(), stage_timings={},
         )
         if not updated:
             return None
@@ -198,5 +234,5 @@ def claim_next() -> Recording | None:
 def requeue_stale() -> int:
     """Worker qayta ishga tushganda, yarim qolgan ishlarni navbatga qaytaradi."""
     return Recording.objects.filter(status=Recording.Status.PROCESSING).update(
-        status=Recording.Status.PENDING, stage="Navbatda (qayta)", progress=0
+        status=Recording.Status.PENDING, stage="Navbatda (qayta)", progress=0, processing_started_at=None,
     )

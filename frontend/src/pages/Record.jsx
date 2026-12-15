@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, ChevronLeft, Captions, Lock, Mic, Pause, Play, Sparkles, Square, Upload } from "lucide-react";
+import { ChevronDown, ChevronLeft, Captions, Lock, Mic, Pause, Play, Square, Upload } from "lucide-react";
 import { useApp } from "../App.jsx";
 import { fmtTime, uploadRecording } from "../api.js";
 import { MetaFields, buildFormData, emptyMeta } from "../components/UploadSheet.jsx";
@@ -288,7 +288,7 @@ export default function Record() {
 
       <h1 className="rec-headline">
         <span className="spark">
-          <Sparkles size={17} />
+          <Mic size={17} />
         </span>
         Sud majlisini <mark>yozib oling</mark>
       </h1>

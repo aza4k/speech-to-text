@@ -3,6 +3,7 @@ from pathlib import Path
 from django.conf import settings
 from rest_framework import serializers
 
+from . import metrics
 from .models import AuditEvent, Recording, Speaker, Utterance, VoiceProfile
 
 ALLOWED_EXT = {".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm", ".amr", ".wma", ".mp4", ".3gp"}
@@ -65,12 +66,28 @@ class RecordingListSerializer(serializers.ModelSerializer):
     utterance_count = serializers.IntegerField(read_only=True, default=None)
     verified_count = serializers.IntegerField(read_only=True, default=None)
     speaker_count = serializers.IntegerField(read_only=True, default=None)
+    elapsed_seconds = serializers.SerializerMethodField()
+    human_speedup_x = serializers.SerializerMethodField()
 
     class Meta:
         model = Recording
         fields = ["id", "title", "case_number", "court_name", "hearing_date", "original_name", "duration",
                   "language", "status", "stage", "progress", "error", "created_at", "updated_at",
-                  "processing_seconds", "export_count", "utterance_count", "verified_count", "speaker_count"]
+                  "processing_seconds", "processing_started_at", "stage_timings", "elapsed_seconds",
+                  "human_speedup_x", "export_count", "utterance_count", "verified_count", "speaker_count"]
+
+    def get_elapsed_seconds(self, obj):
+        return metrics.elapsed_seconds(obj)
+
+    def get_human_speedup_x(self, obj):
+        if obj.status == Recording.Status.DONE and obj.duration > 0 and obj.processing_seconds > 0:
+            wc_map = self.context.get("word_counts")
+            wc = wc_map.get(obj.pk, 0) if wc_map is not None else metrics.count_words(
+                obj.utterances.values_list("text", flat=True)
+            )
+            hs = metrics.estimate_human_seconds(obj.duration, wc)
+            return round(hs / obj.processing_seconds, 1) if hs > 0 else None
+        return None
 
 
 class RecordingDetailSerializer(serializers.ModelSerializer):
@@ -78,26 +95,44 @@ class RecordingDetailSerializer(serializers.ModelSerializer):
     utterances = UtteranceSerializer(many=True, read_only=True)
     audio_url = serializers.SerializerMethodField()
     stats = serializers.SerializerMethodField()
+    elapsed_seconds = serializers.SerializerMethodField()
 
     class Meta:
         model = Recording
         fields = ["id", "title", "case_number", "court_name", "hearing_date", "presiding_judge", "secretary",
                   "original_name", "duration", "language", "num_speakers", "status", "stage", "progress", "error",
-                  "detected_language", "processing_seconds", "created_at", "audio_url", "speakers", "utterances",
+                  "detected_language", "processing_seconds", "processing_started_at", "stage_timings",
+                  "elapsed_seconds", "created_at", "audio_url", "speakers", "utterances",
                   "stats", "export_count", "last_exported_at", "sha256"]
         read_only_fields = ["original_name", "duration", "status", "stage", "progress", "error",
-                            "detected_language", "processing_seconds", "created_at", "language", "num_speakers",
+                            "detected_language", "processing_seconds", "processing_started_at", "stage_timings",
+                            "elapsed_seconds", "created_at", "language", "num_speakers",
                             "export_count", "last_exported_at", "sha256"]
 
     def get_audio_url(self, obj):
-        return f"/api/recordings/{obj.pk}/audio/" if obj.playback_file else None
+        if not obj.playback_file:
+            return None
+        ver = f"?v={int(obj.updated_at.timestamp())}" if obj.updated_at else ""
+        return f"/api/recordings/{obj.pk}/audio/{ver}"
+
+    def get_elapsed_seconds(self, obj):
+        return metrics.elapsed_seconds(obj)
 
     def get_stats(self, obj):
         utts = list(obj.utterances.all())
+        spks = list(obj.speakers.all())
+        word_count = metrics.count_words(u.text for u in utts)
         return {
             "utterances": len(utts),
             "verified": sum(u.verified for u in utts),
             "edited": sum(u.text != u.original_text for u in utts),
+            "words": word_count,
+            "benchmark": metrics.recording_benchmark(
+                obj,
+                word_count=word_count,
+                speaker_count=len(spks),
+                utterance_count=len(utts),
+            ),
         }
 
 
