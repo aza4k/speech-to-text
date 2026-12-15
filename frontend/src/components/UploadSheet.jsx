@@ -2,39 +2,41 @@ import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileAudio, UploadCloud } from "lucide-react";
 import { useApp } from "../App.jsx";
-import { getPrefs, LANG_LABELS, uploadRecording } from "../api.js";
+import { getLangLabels, getPrefs, uploadRecording } from "../api.js";
+import { useI18n } from "../i18n.jsx";
 import { Sheet } from "./ui.jsx";
 
 const ACCEPT = "audio/*,video/mp4,video/webm,.amr,.opus,.m4a,.wma,.3gp";
 
-/** Majlis rekvizitlari maydonlari — yuklash va yozib olishdan keyin bir xil */
 export function MetaFields({ form, setForm }) {
+  const { lang, t } = useI18n();
+  const langLabels = getLangLabels(lang);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   return (
     <div className="stack">
       <label className="field">
-        <span>Nomi</span>
-        <input className="input" value={form.title} onChange={set("title")} placeholder="Masalan: Fuqarolik ishi bo'yicha majlis" />
+        <span>{t("meta.title")}</span>
+        <input className="input" value={form.title} onChange={set("title")} placeholder={t("meta.titlePh")} />
       </label>
       <div className="grid-2">
         <label className="field">
-          <span>Ish raqami</span>
+          <span>{t("meta.caseNum")}</span>
           <input className="input" value={form.case_number} onChange={set("case_number")} placeholder="2-1234/2026" />
         </label>
         <label className="field">
-          <span>Majlis sanasi</span>
+          <span>{t("meta.date")}</span>
           <input className="input" type="date" value={form.hearing_date} onChange={set("hearing_date")} />
         </label>
       </div>
       <label className="field">
-        <span>Sud nomi</span>
-        <input className="input" value={form.court_name} onChange={set("court_name")} placeholder="Nukus shahar fuqarolik ishlari sudi" />
+        <span>{t("meta.court")}</span>
+        <input className="input" value={form.court_name} onChange={set("court_name")} placeholder={t("meta.courtPh")} />
       </label>
       <div className="grid-2">
         <label className="field">
-          <span>Majlis tili</span>
+          <span>{t("meta.lang")}</span>
           <select className="select" value={form.language} onChange={set("language")}>
-            {Object.entries(LANG_LABELS).map(([k, v]) => (
+            {Object.entries(langLabels).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
@@ -43,9 +45,9 @@ export function MetaFields({ form, setForm }) {
         </label>
         <label className="field">
           <span>
-            Gapiruvchilar soni <small>· ixtiyoriy</small>
+            {t("meta.speakers")} <small>· {t("common.optional")}</small>
           </span>
-          <input className="input" type="number" min="1" max="12" value={form.num_speakers} onChange={set("num_speakers")} placeholder="Avtomatik" />
+          <input className="input" type="number" min="1" max="12" value={form.num_speakers} onChange={set("num_speakers")} placeholder={t("common.auto")} />
         </label>
       </div>
     </div>
@@ -80,6 +82,7 @@ export default function UploadSheet({ onClose }) {
   const input = useRef();
   const navigate = useNavigate();
   const { refresh, notify } = useApp();
+  const { t } = useI18n();
 
   const pick = (f) => {
     if (!f) return;
@@ -89,13 +92,13 @@ export default function UploadSheet({ onClose }) {
   };
 
   const submit = async () => {
-    if (!file) return setError("Audio faylni tanlang.");
+    if (!file) return setError(t("upload.needFile"));
     setError("");
     setProgress(0);
     try {
       const rec = await uploadRecording(buildFormData(file, form), setProgress);
       refresh();
-      notify("Yozuv yuklandi va navbatga qo'yildi");
+      notify(t("upload.queued"));
       onClose();
       navigate(`/r/${rec.id}`);
     } catch (e) {
@@ -106,15 +109,15 @@ export default function UploadSheet({ onClose }) {
 
   return (
     <Sheet
-      title="Audio yuklash"
+      title={t("upload.title")}
       onClose={progress === null ? onClose : undefined}
       footer={
         <div className="sheet-actions">
           <button className="btn btn-soft" onClick={onClose} disabled={progress !== null}>
-            Bekor qilish
+            {t("common.cancel")}
           </button>
           <button className="btn btn-dark" onClick={submit} disabled={!file || progress !== null}>
-            {progress !== null ? `Yuklanmoqda · ${progress}%` : "Yuklash"}
+            {progress !== null ? t("upload.uploading", { pct: progress }) : t("upload.submit")}
           </button>
         </div>
       }
@@ -142,12 +145,12 @@ export default function UploadSheet({ onClose }) {
           {file ? (
             <>
               <div className="dz-title">{file.name}</div>
-              <div className="muted small">{(file.size / 1024 / 1024).toFixed(1)} MB · boshqa fayl tanlash uchun bosing</div>
+              <div className="muted small">{t("upload.otherFile", { mb: (file.size / 1024 / 1024).toFixed(1) })}</div>
             </>
           ) : (
             <>
-              <div className="dz-title">Faylni shu yerga tashlang yoki tanlang</div>
-              <div className="muted small">WAV, MP3, M4A, OGG, OPUS, FLAC, AMR yoki MP4 · 500 MB gacha</div>
+              <div className="dz-title">{t("upload.dropTitle")}</div>
+              <div className="muted small">{t("upload.dropSub")}</div>
             </>
           )}
         </div>

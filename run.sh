@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# AI Protokol — root huquqisiz ishga tushirish (gunicorn + worker).
-# Foydalanish: ./run.sh start|stop|restart|status|logs
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"

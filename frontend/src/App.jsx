@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
 import { api, setUnauthorizedHandler } from "./api.js";
 import { Dock, TopBar } from "./components/Shell.jsx";
+import { I18nProvider } from "./i18n.jsx";
 import Home from "./pages/Home.jsx";
 import Login from "./pages/Login.jsx";
 import Record from "./pages/Record.jsx";
@@ -16,7 +17,15 @@ const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
 
 export default function App() {
-  const [user, setUser] = useState(undefined); // undefined — tekshirilmoqda
+  return (
+    <I18nProvider>
+      <AppInner />
+    </I18nProvider>
+  );
+}
+
+function AppInner() {
+  const [user, setUser] = useState(undefined);
   const [recordings, setRecordings] = useState(null);
   const [stats, setStats] = useState(null);
   const [toast, setToast] = useState(null);
@@ -34,7 +43,6 @@ export default function App() {
       setRecordings(list);
       setStats(st);
     } catch {
-      /* tarmoq xatosi — keyingi so'rovda qayta urinamiz */
     }
   }, []);
 
@@ -46,7 +54,6 @@ export default function App() {
     }
   }, [user, refresh]);
 
-  // Qayta ishlanayotgan yozuv bo'lsa tez-tez, bo'lmasa kamdan-kam yangilaymiz (bildirishnomalar uchun)
   const busy = recordings?.some((r) => r.status === "pending" || r.status === "processing");
   useEffect(() => {
     if (!user) return;

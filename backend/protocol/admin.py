@@ -53,7 +53,7 @@ class RecordingAdmin(admin.ModelAdmin):
     def ai_time_col(self, obj):
         if obj.status == Recording.Status.PROCESSING:
             el = metrics.elapsed_seconds(obj)
-            return f"{metrics.format_duration_exact(el)} (jarayonda)"
+            return f"{metrics.format_duration_exact(el)} · jarayonda"
         return metrics.format_duration_exact(obj.processing_seconds)
 
     @admin.display(description="Gapiruvchilar", ordering="_speaker_count")
@@ -79,7 +79,7 @@ class RecordingAdmin(admin.ModelAdmin):
         bm = self._bench(obj)
         if not bm["human_speedup_x"]:
             return "—"
-        return f"{metrics.format_duration_exact(bm['time_saved_seconds'])} ({bm['time_saved_pct']}%)"
+        return f"{metrics.format_duration_exact(bm['time_saved_seconds'])} · {bm['time_saved_pct']}%"
 
     @admin.display(description="Samaradorlik xulosasi")
     def benchmark_summary(self, obj):
@@ -91,11 +91,11 @@ class RecordingAdmin(admin.ModelAdmin):
         ]
         if bm["human_speedup_x"]:
             lines.extend([
-                f"Kotib bahosi ({bm['human_wpm']} so'z/daq): ~{metrics.format_duration_exact(bm['human_seconds'])}",
+                f"Kotib bahosi, {bm['human_wpm']} so'z/daq: {metrics.format_duration_exact(bm['human_seconds'])}",
                 f"Real vaqtdan tezlik: {bm['realtime_x']}×",
                 f"Odamdan tezlik: {bm['human_speedup_x']}× tezroq",
-                f"Tejalgan vaqt: {metrics.format_duration_exact(bm['time_saved_seconds'])} ({bm['time_saved_pct']}%)",
-                f"Tizim tezligi: {bm['ai_wpm']} so'z/daq (Kotib: ~{bm['human_wpm']} so'z/daq)",
+                f"Tejalgan vaqt: {metrics.format_duration_exact(bm['time_saved_seconds'])} · {bm['time_saved_pct']}%",
+                f"Tizim tezligi: {bm['ai_wpm']} so'z/daq, kotib: {bm['human_wpm']} so'z/daq",
             ])
         if bm["stage_timings"]:
             stage_parts = [

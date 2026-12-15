@@ -1,8 +1,3 @@
-"""Majlisda tilga olingan muhim faktlarni ajratish: vaqt, sana, summa, qonun moddasi.
-
-Qidiruvdagi normallashtirish ishlatiladi, shuning uchun so'z bilan aytilgan sonlar ham
-("beshinchi dekabr", "восемнадцать тридцать") raqam sifatida taniladi.
-"""
 from __future__ import annotations
 
 import re
@@ -49,9 +44,7 @@ def _hhmm(h: int, m: int) -> str | None:
 
 
 def extract(text: str) -> list[dict]:
-    """[{type, value, start_word, end_word}] — so'z indekslari matnning bo'sh joy bo'yicha bo'linishiga mos."""
     facts: list[dict] = []
-    # "18:30" ko'rinishidagi vaqt va "20.10.2026" sanalarini normallashtirishdan oldin topamiz
     for i, word in enumerate(text.split()):
         m = re.search(r"\b(\d{1,2})[:.](\d{2})\b", word)
         d = re.search(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", word)
@@ -66,7 +59,6 @@ def extract(text: str) -> list[dict]:
 
     words = text.split()
     raw = normalize_tokens(text)
-    # "5 million" → 5000000 (raqam + so'z bilan aytilgan ko'paytuvchi)
     toks: list[tuple[str, int]] = []
     for tok, wi in raw:
         if (toks and tok in ("1000", "1000000", "1000000000") and toks[-1][0].isdigit()
@@ -82,7 +74,6 @@ def extract(text: str) -> list[dict]:
         nxt = toks[i + 1][0] if i + 1 < n else ""
         nxt2 = toks[i + 2][0] if i + 2 < n else ""
 
-        # Qonun moddasi: "177-modda", "177 moddasi", "статья 158"
         if tok.isdigit() and ARTICLE_WORDS.match(nxt):
             facts.append({"type": "article", "value": f"{tok}-modda", "start_word": wi, "end_word": toks[i + 1][1]})
             i += 2
@@ -92,7 +83,6 @@ def extract(text: str) -> list[dict]:
             i += 2
             continue
 
-        # Sana: "20 октября [2026]", "5 dekabr"
         if tok.isdigit() and 1 <= int(tok) <= 31 and _month(nxt):
             mon = _month(nxt)
             end = i + 1
@@ -104,7 +94,6 @@ def extract(text: str) -> list[dict]:
             i = end + 1
             continue
 
-        # Summa: "5 million so'm", "300 долларов"
         if tok.isdigit():
             cur = next((name for rx, name in CURRENCY if rx.match(nxt)), None)
             if cur:
@@ -112,7 +101,6 @@ def extract(text: str) -> list[dict]:
                 i += 2
                 continue
 
-        # Vaqt: "soat 18 30", "в 1830", "soat 11 da"
         if tok in TIME_PREFIX and nxt.isdigit() and wi not in used:
             v, end = None, i + 1
             if len(nxt) in (3, 4):

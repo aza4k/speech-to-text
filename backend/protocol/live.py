@@ -1,16 +1,3 @@
-"""Jonli rejim: yozish paytida kelayotgan audioni jumlalarga bo'lib, darhol matnga aylantirish.
-
-Ishlash tartibi (har bir faol sessiya uchun `step`):
-
-1. `cursor` dan keyingi hali yakunlanmagan audio o'qiladi.
-2. Silero VAD (faster-whisper ichida bor) nutq bo'laklarini topadi.
-3. Nutqdan keyin >= 0.6 s sukunat bo'lsa yoki bufer juda uzun bo'lsa (eng katta pauzadan
-   kesiladi) — jumla yakunlanadi va to'liq sifatda (til tekshiruvi bilan) matnga aylantiriladi.
-4. Aks holda har ~1.2 s da tezkor "qoralama" (partial) matn yangilanadi.
-
-Yakuniy, aniq bayonnoma baribir to'liq yozuv yuklangandan keyin asosiy pipeline'da
-(diarizatsiya bilan) tayyorlanadi; jonli matn — kotib uchun darhol ko'rinadigan oyna.
-"""
 from __future__ import annotations
 
 import copy
@@ -24,15 +11,14 @@ from . import stt
 log = logging.getLogger(__name__)
 SR = stt.SR
 
-FINAL_SILENCE = 0.6     # shuncha sukunat — jumla tugadi
-MAX_SEG = 18.0          # bundan uzun buferni eng katta pauzadan kesamiz
-MIN_SPEECH = 0.35       # bundan qisqa "nutq" — shovqin
-PARTIAL_EVERY = 1.2     # qoralama matnni yangilash oralig'i (s)
-DROP_SILENCE = 8.0      # shuncha nutqsiz bufer — tashlab yuboriladi
+FINAL_SILENCE = 0.6
+MAX_SEG = 18.0
+MIN_SPEECH = 0.35
+PARTIAL_EVERY = 1.2
+DROP_SILENCE = 8.0
 
 
 def read_pcm(path, start: int, end: int | None = None) -> np.ndarray:
-    """int16 PCM fayldan [start, end) namunalarni float32 sifatida o'qiydi."""
     try:
         with open(path, "rb") as f:
             f.seek(start * 2)
@@ -51,10 +37,6 @@ def speech_spans(buf: np.ndarray) -> list[tuple[int, int]]:
 
 
 def plan_cut(spans: list[tuple[int, int]], n: int, final: bool = False) -> int | None:
-    """Buferning qayerigacha jumla sifatida yakunlash mumkin (namuna indeksi) yoki None.
-
-    final=True — sessiya tugadi, qolgan hamma narsa yakunlanadi.
-    """
     if not spans:
         return None
     if final:
@@ -73,26 +55,24 @@ def plan_cut(spans: list[tuple[int, int]], n: int, final: bool = False) -> int |
 
 
 class LiveProcessor:
-    """Bir jarayonda bir nechta sessiyani navbatma-navbat qayta ishlaydi."""
 
     def __init__(self, engine: stt.Engine):
         self.engine = engine
         self.ctx: dict[int, stt.LangContext] = {}
-        self.partial_at: dict[int, tuple[float, int]] = {}  # sid -> (vaqt, bufer uzunligi)
+        self.partial_at: dict[int, tuple[float, int]] = {}
 
     def _ctx(self, sess) -> stt.LangContext:
         c = self.ctx.get(sess.pk)
         if c is None:
             forced = sess.language if sess.language in stt.LANGS else None
             c = stt.LangContext(forced=forced)
-            if sess.segments:  # jarayon qayta ishga tushgan bo'lsa — oxirgi tilni tiklaymiz
+            if sess.segments:
                 last = sess.segments[-1]
                 c.remember(None, last["s"], last["e"], last["lang"], 0.7)
             self.ctx[sess.pk] = c
         return c
 
     def step(self, sess) -> bool:
-        """Sessiyada bir qadam ish qiladi. Ish bo'lgan bo'lsa True. Sessiya obyekti yangilanadi (saqlamaydi)."""
         final = sess.status == sess.Status.FINISHING
         total = sess.audio_bytes // 2
         start = int(round(sess.cursor * SR))
@@ -110,7 +90,7 @@ class LiveProcessor:
                 sess.cursor = total / SR
                 changed = True
             elif n / SR > DROP_SILENCE:
-                sess.cursor = (total - SR) / SR  # oxirgi 1 s ni qoldiramiz (gap boshi bo'lishi mumkin)
+                sess.cursor = (total - SR) / SR
                 changed = True
             if sess.partial:
                 sess.partial, changed = "", True
@@ -135,12 +115,11 @@ class LiveProcessor:
             self.partial_at.pop(sess.pk, None)
             return True
 
-        # Qoralama: tez-tez, lekin bufer o'sgandagina
         last_t, last_n = self.partial_at.get(sess.pk, (0.0, 0))
         if time.monotonic() - last_t < PARTIAL_EVERY or n - last_n < SR // 3:
             return False
         s0 = max(0, spans[0][0] - int(0.1 * SR))
-        ctx = copy.deepcopy(self._ctx(sess))  # qoralama kontekstni "ifloslantirmasin"
+        ctx = copy.deepcopy(self._ctx(sess))
         res = stt.transcribe_clip(self.engine, buf[s0:], ctx, start=(start + s0) / SR, fast=True)
         self.partial_at[sess.pk] = (time.monotonic(), n)
         if res.text != sess.partial:

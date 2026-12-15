@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { fmtTime } from "../api.js";
+import { useI18n } from "../i18n.jsx";
 import { drawBars, useResizeRedraw } from "./ui.jsx";
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
 
-/** Yashil pleyer kartasi: to'lqin shakli (peaks), gapiruvchilar chizig'i, qidiruv belgilari. */
 export default function Player({ audioRef, src, duration, peaks, utterances, speakerMap, hits, onUserAction, children }) {
+  const { t: tr } = useI18n();
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
@@ -114,20 +115,20 @@ export default function Player({ audioRef, src, duration, peaks, utterances, spe
     <div className="player-card">
       <audio ref={audioRef} src={src} preload="auto" />
       <div className="player-row">
-        <button className="skip-btn" onClick={() => jump(t - 5)} aria-label="5 soniya orqaga" title="5 soniya orqaga (Alt + ←)">
+        <button className="skip-btn" onClick={() => jump(t - 5)} aria-label={tr("player.back5")} title={tr("player.back5")}>
           <RotateCcw size={17} />
         </button>
-        <button className="play-btn" onClick={toggle} aria-label={playing ? "Pauza" : "Ijro"} title="Ijro / pauza (Space)">
+        <button className="play-btn" onClick={toggle} aria-label={playing ? tr("player.pause") : tr("player.play")} title={tr("player.toggle")}>
           {playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" style={{ marginLeft: 3 }} />}
         </button>
-        <button className="skip-btn" onClick={() => jump(t + 5)} aria-label="5 soniya oldinga" title="5 soniya oldinga (Alt + →)">
+        <button className="skip-btn" onClick={() => jump(t + 5)} aria-label={tr("player.fwd5")} title={tr("player.fwd5")}>
           <RotateCw size={17} />
         </button>
         <span className="time" style={{ marginLeft: 6 }}>
           {fmtTime(t, total >= 3600)} <span>/ {fmtTime(total, total >= 3600)}</span>
         </span>
         <div className="spacer" />
-        <select className="rate-pill" value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label="Ijro tezligi">
+        <select className="rate-pill" value={rate} onChange={(e) => setRate(Number(e.target.value))} aria-label={tr("player.rate")}>
           {RATES.map((r) => (
             <option key={r} value={r}>
               {r}×

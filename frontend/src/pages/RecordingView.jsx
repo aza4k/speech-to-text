@@ -5,12 +5,12 @@ import {
   Pencil, RefreshCw, Search, SlidersHorizontal, Trash2, Undo2, Volume2, X,
 } from "lucide-react";
 import { useApp } from "../App.jsx";
-import { api, fmtDate, fmtDuration, fmtTime, getPrefs, initials, LANG_LABELS, setPrefs, speakerColor } from "../api.js";
+import { api, fmtDate, fmtDuration, fmtTime, getLangLabels, getPrefs, initials, setPrefs, speakerColor } from "../api.js";
 import Player from "../components/Player.jsx";
 import { FactsCard, HistorySheet, IntegrityCard } from "../components/Insights.jsx";
 import { Sheet, Switch } from "../components/ui.jsx";
+import { translateSpeakerLabel, translateStage, useI18n } from "../i18n.jsx";
 
-// Jumla matnini so'zlarga bo'lamiz; tahrirlanmagan bo'lsa har bir so'z audiodagi vaqtiga bog'langan.
 function buildTokens(u) {
   if (u.text === u.original_text && u.words?.length) {
     const out = [];
@@ -31,22 +31,19 @@ function findActive(utts, t) {
       lo = mid + 1;
     } else hi = mid - 1;
   }
-  if (ans >= 0 && t > utts[ans].end + 1.0) return -1; // pauza
+  if (ans >= 0 && t > utts[ans].end + 1.0) return -1;
   return ans;
 }
 
-const STEPS = [
-  ["Audio tayyorlanmoqda", "Audio"],
-  ["Gapiruvchilar ajratilmoqda", "Gapiruvchilar"],
-  ["Nutq matnga aylantirilmoqda", "Matn"],
-  ["Jumlalar tuzilmoqda", "Yakunlash"],
-];
+const STEP_KEYS = ["rv.stepAudio", "rv.stepSpeakers", "rv.stepText", "rv.stepDone"];
 
 export default function RecordingView() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { refresh, notify } = useApp();
+  const { lang, t } = useI18n();
+  const langLabels = getLangLabels(lang);
   const [rec, setRec] = useState(null);
   const [error, setError] = useState("");
   const [peaks, setPeaks] = useState(null);
@@ -56,8 +53,8 @@ export default function RecordingView() {
   const [active, setActive] = useState({ utt: -1, tok: -1 });
   const [follow, setFollow] = useState(() => getPrefs().follow);
   const [search, setSearch] = useState({ q: "", results: [], time_jump: null, loading: false, sel: -1 });
-  const [sheet, setSheet] = useState(null); // "meta" | "reprocess"
-  const [historyFor, setHistoryFor] = useState(null); // null | "all" | utterance id
+  const [sheet, setSheet] = useState(null);
+  const [historyFor, setHistoryFor] = useState(null);
   const openHistory = useCallback((uid) => setHistoryFor(uid), []);
   const searchInputRef = useRef(null);
 
@@ -66,9 +63,9 @@ export default function RecordingView() {
       setRec(await api(`/api/recordings/${id}/`));
       setError("");
     } catch (e) {
-      setError(e.status === 404 ? "Yozuv topilmadi yoki sizga tegishli emas." : e.message);
+      setError(e.status === 404 ? t("recs.noMatchTitle") : e.message);
     }
-  }, [id]);
+  }, [id, t]);
 
   useEffect(() => {
     setRec(null);
@@ -76,10 +73,9 @@ export default function RecordingView() {
     load();
   }, [load]);
 
-  // Qayta ishlanayotgan bo'lsa holatni kuzatamiz
   useEffect(() => {
     if (!rec || (rec.status !== "pending" && rec.status !== "processing")) return;
-    const t = setInterval(async () => {
+    const tmr = setInterval(async () => {
       try {
         const st = await api(`/api/recordings/${id}/status/`);
         if (st.status === "done" || st.status === "error") {
@@ -87,10 +83,9 @@ export default function RecordingView() {
           refresh();
         } else setRec((r) => ({ ...r, ...st }));
       } catch {
-        /* vaqtinchalik tarmoq xatosi */
       }
     }, 2000);
-    return () => clearInterval(t);
+    return () => clearInterval(tmr);
   }, [rec?.status, id, load, refresh]);
 
   useEffect(() => {
@@ -102,26 +97,28 @@ export default function RecordingView() {
   const tokens = useMemo(() => utts.map(buildTokens), [utts]);
   const speakerMap = useMemo(() => {
     const m = {};
-    (rec?.speakers || []).forEach((s) => (m[s.id] = { ...s, color: speakerColor(s.order) }));
+    (rec?.speakers || []).forEach((s) => {
+      const displayName = s.name || translateSpeakerLabel(s.label, lang);
+      m[s.id] = { ...s, display_name: displayName, color: speakerColor(s.order) };
+    });
     return m;
-  }, [rec?.speakers]);
+  }, [rec?.speakers, lang]);
 
-  // Ijro vaqtini kuzatish: faol jumla va so'z, "jumla oxirida to'xtash"
   useEffect(() => {
     let raf;
     const loop = () => {
       const a = audioRef.current;
       if (a && utts.length) {
-        const t = a.currentTime;
-        if (stopAtRef.current !== null && t >= stopAtRef.current) {
+        const tm = a.currentTime;
+        if (stopAtRef.current !== null && tm >= stopAtRef.current) {
           a.pause();
           stopAtRef.current = null;
         }
-        const ui = findActive(utts, t);
+        const ui = findActive(utts, tm);
         let ti = -1;
         if (ui >= 0) {
           const toks = tokens[ui];
-          for (let k = 0; k < toks.length; k++) if (toks[k].s !== null && toks[k].s <= t + 0.02) ti = k;
+          for (let k = 0; k < toks.length; k++) if (toks[k].s !== null && toks[k].s <= tm + 0.02) ti = k;
         }
         setActive((prev) => (prev.utt === ui && prev.tok === ti ? prev : { utt: ui, tok: ti }));
       }
@@ -136,29 +133,27 @@ export default function RecordingView() {
     listRef.current?.querySelector(`[data-idx="${active.utt}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [active.utt, follow]);
 
-  const seek = useCallback((t, { stopAt = null, play = true } = {}) => {
+  const seek = useCallback((tm, { stopAt = null, play = true } = {}) => {
     const a = audioRef.current;
     if (!a) return;
     const maxDur = isFinite(a.duration) && a.duration > 0 ? Math.max(0, a.duration - 0.05) : Infinity;
-    a.currentTime = Math.min(Math.max(0, t - 0.15), maxDur);
+    a.currentTime = Math.min(Math.max(0, tm - 0.15), maxDur);
     stopAtRef.current = stopAt;
     if (play) a.play().catch(() => {});
   }, []);
 
-  // Umumiy qidiruvdan kelganda: ?t=12.3&u=45 — o'sha jumlaga o'tamiz
   useEffect(() => {
     if (rec?.status !== "done" || !params.get("t")) return;
-    const t = Number(params.get("t"));
+    const tm = Number(params.get("t"));
     const u = Number(params.get("u"));
     const idx = utts.findIndex((x) => x.id === u);
     setTimeout(() => {
       if (idx >= 0) listRef.current?.querySelector(`[data-idx="${idx}"]`)?.scrollIntoView({ block: "center" });
-      seek(t, { play: false });
+      seek(tm, { play: false });
     }, 150);
     setParams({}, { replace: true });
   }, [rec?.status, params, utts, seek, setParams]);
 
-  // Klaviatura: Space — ijro/pauza, "/" — qidiruv, Alt+←/→ — 5 soniya
   useEffect(() => {
     const onKey = (e) => {
       const tag = e.target.tagName;
@@ -185,7 +180,6 @@ export default function RecordingView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // ---------------- qidiruv
   useEffect(() => {
     const q = search.q.trim();
     if (!q || rec?.status !== "done") {
@@ -193,7 +187,7 @@ export default function RecordingView() {
       return;
     }
     const ctrl = new AbortController();
-    const t = setTimeout(async () => {
+    const tmr = setTimeout(async () => {
       setSearch((s) => ({ ...s, loading: true }));
       try {
         const res = await api(`/api/recordings/${id}/search/?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
@@ -203,7 +197,7 @@ export default function RecordingView() {
       }
     }, 220);
     return () => {
-      clearTimeout(t);
+      clearTimeout(tmr);
       ctrl.abort();
     };
   }, [search.q, id, rec?.status]);
@@ -234,7 +228,6 @@ export default function RecordingView() {
     } else if (e.key === "Escape") setSearch((s) => ({ ...s, q: "" }));
   };
 
-  // ---------------- tahrirlash (barqaror funksiyalar — jumlalar keraksiz qayta chizilmasin)
   const patchUtt = useCallback(async (uid, patch) => {
     const updated = await api(`/api/utterances/${uid}/`, { method: "PATCH", body: patch });
     setRec((r) => {
@@ -262,36 +255,38 @@ export default function RecordingView() {
     try {
       const r = await api(`/api/speakers/${s.id}/remember/`, { method: "POST", body: { name: s.name } });
       setRec((x) => ({ ...x, speakers: x.speakers.map((y) => (y.id === s.id ? r.speaker : y)) }));
-      notify(r.created ? `«${s.name}» ovozi eslab qolindi — keyingi majlislarda avtomatik taniladi` : `«${s.name}» ovozi yangilandi`);
+      notify(r.created ? t("rv.voiceEnrolled", { name: s.name }) : t("rv.voiceUpdated", { name: s.name }));
     } catch (e) {
       alert(e.message);
     }
   };
 
-  const factSeek = (t, uid) => {
+  const factSeek = (tm, uid) => {
     const idx = utts.findIndex((u) => u.id === uid);
     listRef.current?.querySelector(`[data-idx="${idx}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-    seek(t);
+    seek(tm);
   };
 
   const mergeSpeaker = async (src, dst) => {
     if (!dst) return;
-    if (!confirm(`«${src.display_name}» ning barcha jumlalari «${dst.display_name}» ga o'tkazilsinmi?`)) return;
+    const srcName = src.name || translateSpeakerLabel(src.label, lang);
+    const dstName = dst.name || translateSpeakerLabel(dst.label, lang);
+    if (!confirm(t("rv.confirmMerge", { src: srcName, dst: dstName }))) return;
     try {
       await api(`/api/speakers/${src.id}/merge/`, { method: "POST", body: { into: dst.id } });
       await load();
-      notify("Gapiruvchilar birlashtirildi");
+      notify(t("rv.merged"));
     } catch (e) {
       alert(e.message);
     }
   };
 
   const remove = async () => {
-    if (!confirm(`«${rec.title}» yozuvi, uning matni va audiosi butunlay o'chirilsinmi?`)) return;
+    if (!confirm(t("card.confirmDelete", { title: rec.title }))) return;
     try {
       await api(`/api/recordings/${rec.id}/`, { method: "DELETE" });
       refresh();
-      notify("Yozuv o'chirildi");
+      notify(t("card.deleted"));
       navigate("/recordings");
     } catch (e) {
       alert(e.message);
@@ -304,7 +299,7 @@ export default function RecordingView() {
         <div className="card empty">
           <h3>{error}</h3>
           <Link className="btn btn-dark" to="/recordings" style={{ marginTop: 14 }}>
-            Yozuvlarga qaytish
+            {t("rv.backToList")}
           </Link>
         </div>
       </main>
@@ -318,11 +313,12 @@ export default function RecordingView() {
 
   const busy = rec.status === "pending" || rec.status === "processing";
   const verifiedPct = rec.stats.utterances ? rec.stats.verified / rec.stats.utterances : 0;
+  const localizedSpeakers = (rec.speakers || []).map((s) => speakerMap[s.id]);
 
   return (
     <main className="page page-wide">
       <div className="ws-head">
-        <button className="icon-btn" onClick={() => navigate(-1)} aria-label="Orqaga">
+        <button className="icon-btn" onClick={() => navigate(-1)} aria-label={t("common.back")}>
           <ChevronLeft size={20} />
         </button>
         <div className="titles">
@@ -340,18 +336,18 @@ export default function RecordingView() {
             )}
             {rec.hearing_date && (
               <span>
-                <CalendarDays size={13} /> {fmtDate(rec.hearing_date)}
+                <CalendarDays size={13} /> {fmtDate(rec.hearing_date, lang)}
               </span>
             )}
             {rec.duration > 0 && (
               <span>
-                <Clock3 size={13} /> {fmtDuration(rec.duration)}
+                <Clock3 size={13} /> {fmtDuration(rec.duration, lang)}
               </span>
             )}
           </div>
         </div>
         <button className="btn btn-light btn-sm" onClick={() => setSheet("meta")}>
-          <Pencil size={15} /> Rekvizitlar
+          <Pencil size={15} /> {t("rv.metaBtn")}
         </button>
       </div>
 
@@ -368,16 +364,16 @@ export default function RecordingView() {
           <div className="notice error">
             <AlertCircle size={18} />
             <div>
-              <b>Yozuvni qayta ishlab bo'lmadi</b>
+              <b>{t("rv.errTitle")}</b>
               <div className="small" style={{ marginTop: 4 }}>{rec.error}</div>
             </div>
           </div>
           <div className="row">
             <button className="btn btn-dark" onClick={() => setSheet("reprocess")}>
-              <RefreshCw size={16} /> Qayta urinish
+              <RefreshCw size={16} /> {t("rv.retry")}
             </button>
             <button className="btn btn-ghost btn-danger" onClick={remove}>
-              <Trash2 size={16} /> O'chirish
+              <Trash2 size={16} /> {t("common.delete")}
             </button>
           </div>
         </div>
@@ -405,11 +401,11 @@ export default function RecordingView() {
                     value={search.q}
                     onChange={(e) => setSearch((s) => ({ ...s, q: e.target.value }))}
                     onKeyDown={onSearchKey}
-                    placeholder="Ism, raqam yoki vaqt: 18:30"
-                    aria-label="Matndan qidirish"
+                    placeholder={t("rv.searchPh")}
+                    aria-label={t("rv.searchAria")}
                   />
                   {search.q && (
-                    <button className="tool clear" onClick={() => setSearch((s) => ({ ...s, q: "" }))} aria-label="Tozalash">
+                    <button className="tool clear" onClick={() => setSearch((s) => ({ ...s, q: "" }))} aria-label={t("common.clear")}>
                       <X size={16} />
                     </button>
                   )}
@@ -421,36 +417,36 @@ export default function RecordingView() {
                     setPrefs({ follow: !follow });
                   }}
                 >
-                  <Switch on={follow} /> Kuzatish
+                  <Switch on={follow} /> {t("rv.follow")}
                 </label>
               </div>
               {search.q.trim() && (
                 <div className="results">
                   <div className="results-head">
                     {search.loading
-                      ? "Qidirilmoqda…"
+                      ? t("rv.searching")
                       : search.results.length
-                        ? `${search.results.length} ta jumla topildi${search.sel >= 0 ? ` · ${search.sel + 1}-si` : ""}`
-                        : "Matnda topilmadi"}
+                        ? `${t("rv.found", { n: search.results.length })}${search.sel >= 0 ? t("rv.foundNth", { n: search.sel + 1 }) : ""}`
+                        : t("rv.notFound")}
                     {search.results.length > 0 && (
                       <span className="row" style={{ marginLeft: "auto", gap: 4 }}>
                         <span className="kbd">
                           <CornerDownLeft size={11} />
                         </span>
-                        keyingisi
+                        {t("rv.nextHint")}
                       </span>
                     )}
                   </div>
                   {search.time_jump !== null && (
                     <button className="btn btn-soft btn-xs time-jump" onClick={() => seek(search.time_jump)}>
-                      <Clock3 size={14} /> Audiodagi {fmtTime(search.time_jump)} ga o'tish
+                      <Clock3 size={14} /> {t("rv.jumpTime", { t: fmtTime(search.time_jump) })}
                     </button>
                   )}
                   {search.results.map((r, i) => (
                     <button key={r.utterance + "-" + i} className={`result ${i === search.sel ? "sel" : ""}`} onClick={() => goToResult(i)}>
                       <span className="t">{fmtTime(r.seek)}</span>
                       <span>
-                        <span className="who">{r.speaker}</span>
+                        <span className="who">{translateSpeakerLabel(r.speaker, lang)}</span>
                         <span className="txt">{r.text.length > 160 ? r.text.slice(0, 160) + "…" : r.text}</span>
                       </span>
                     </button>
@@ -460,7 +456,7 @@ export default function RecordingView() {
             </Player>
 
             <div className="transcript" ref={listRef}>
-              {utts.length === 0 && <div className="card card-pad muted">Audioda nutq topilmadi.</div>}
+              {utts.length === 0 && <div className="card card-pad muted">{t("rv.noSpeech")}</div>}
               {utts.map((u, i) => (
                 <UtteranceRow
                   key={u.id}
@@ -468,7 +464,7 @@ export default function RecordingView() {
                   u={u}
                   tokens={tokens[i]}
                   speaker={speakerMap[u.speaker]}
-                  speakers={rec.speakers}
+                  speakers={localizedSpeakers}
                   isActive={active.utt === i}
                   activeTok={active.utt === i ? active.tok : -1}
                   hl={highlights[u.id]}
@@ -484,7 +480,7 @@ export default function RecordingView() {
           <aside className="ws-side">
             <section className="card card-pad">
               <div className="card-title">
-                <FileText size={17} /> Bayonnoma loyihasi
+                <FileText size={17} /> {t("rv.draftTitle")}
               </div>
               <div className="progress-ring">
                 <Ring value={verifiedPct} />
@@ -492,32 +488,32 @@ export default function RecordingView() {
                   <b className="tabular">
                     {rec.stats.verified} / {rec.stats.utterances}
                   </b>
-                  <span className="muted small">jumla audio bilan tekshirildi</span>
+                  <span className="muted small">{t("rv.verifiedSub")}</span>
                 </div>
               </div>
-              {rec.stats.edited > 0 && <p className="muted small" style={{ marginTop: 10 }}>{rec.stats.edited} ta jumla tahrirlangan</p>}
+              {rec.stats.edited > 0 && <p className="muted small" style={{ marginTop: 10 }}>{t("rv.editedCount", { n: rec.stats.edited })}</p>}
               <div className="stack" style={{ marginTop: 18, gap: 8 }}>
                 <a className="btn btn-dark btn-block" href={`/api/recordings/${rec.id}/export/?type=docx`} onClick={() => setTimeout(refresh, 1500)}>
-                  <Download size={17} /> Word hujjat (DOCX)
+                  <Download size={17} /> {t("rv.docx")}
                 </a>
                 <a className="btn btn-light btn-block" href={`/api/recordings/${rec.id}/export/?type=txt`}>
-                  Matn fayli (TXT)
+                  {t("rv.txt")}
                 </a>
               </div>
               <p className="muted xs" style={{ marginTop: 12 }}>
-                Rasmiy bayonnoma shablonida (Times New Roman, 14 pt) yuklab olinadi.
+                {t("rv.templateNote")}
               </p>
             </section>
 
             <section className="card card-pad">
-              <div className="card-title">Ishtirokchilar</div>
-              {rec.speakers.map((s) => (
+              <div className="card-title">{t("rv.speakers")}</div>
+              {localizedSpeakers.map((s) => (
                 <SpeakerRow
                   key={s.id}
                   s={s}
-                  color={speakerMap[s.id].color}
+                  color={s.color}
                   utts={utts}
-                  others={rec.speakers.filter((x) => x.id !== s.id)}
+                  others={localizedSpeakers.filter((x) => x.id !== s.id)}
                   onRename={renameSpeaker}
                   onMerge={mergeSpeaker}
                   onRemember={rememberSpeaker}
@@ -525,7 +521,7 @@ export default function RecordingView() {
                 />
               ))}
               <p className="muted xs" style={{ marginTop: 10 }}>
-                Rol bering va <Fingerprint size={12} style={{ display: "inline", verticalAlign: "-2px" }} /> bilan ovozni eslab qoling — keyingi majlislarda tizim uni o'zi taniydi.
+                {t("rv.speakersHint")}
               </p>
             </section>
 
@@ -533,25 +529,25 @@ export default function RecordingView() {
             <IntegrityCard rec={rec} />
 
             <section className="card card-pad">
-              <div className="card-title">Ma'lumot</div>
+              <div className="card-title">{t("rv.info")}</div>
               <dl className="kv">
-                <dt>Til</dt>
-                <dd>{LANG_LABELS[rec.language]}</dd>
-                <dt>Fayl</dt>
+                <dt>{t("rv.lang")}</dt>
+                <dd>{langLabels[rec.language]}</dd>
+                <dt>{t("rv.file")}</dt>
                 <dd title={rec.original_name}>{rec.original_name}</dd>
               </dl>
               <div className="row small muted" style={{ marginTop: 14, flexWrap: "wrap", gap: 6 }}>
-                <span className="kbd">Space</span> ijro <span className="kbd">/</span> qidiruv <span className="kbd">Alt ←→</span> 5 s
+                <span className="kbd">Space</span> {t("rv.kbdPlay")} <span className="kbd">/</span> {t("rv.kbdSearch")} <span className="kbd">Alt ←→</span> 5 {lang === "ru" ? "с" : "s"}
               </div>
               <div className="row" style={{ marginTop: 14, gap: 6, flexWrap: "wrap" }}>
                 <button className="btn btn-ghost btn-sm" onClick={() => setHistoryFor("all")}>
-                  <History size={15} /> Tarix
+                  <History size={15} /> {t("rv.history")}
                 </button>
                 <button className="btn btn-ghost btn-sm" onClick={() => setSheet("reprocess")}>
-                  <SlidersHorizontal size={15} /> Qayta ishlash
+                  <SlidersHorizontal size={15} /> {t("common.reprocess")}
                 </button>
                 <button className="btn btn-ghost btn-sm btn-danger" onClick={remove}>
-                  <Trash2 size={15} /> O'chirish
+                  <Trash2 size={15} /> {t("common.delete")}
                 </button>
               </div>
             </section>
@@ -588,6 +584,7 @@ function detectStepIndex(rec) {
 }
 
 function Processing({ rec }) {
+  const { lang, t } = useI18n();
   const stepIdx = detectStepIndex(rec);
   return (
     <section className="card processing-card">
@@ -596,77 +593,80 @@ function Processing({ rec }) {
           <i key={i} style={{ animationDelay: `${(i * 0.09) % 1}s` }} />
         ))}
       </div>
-      <h2 style={{ fontSize: 22 }}>{rec.status === "pending" ? "Navbatda turibdi" : "Matn tayyorlanmoqda"}</h2>
+      <h2 style={{ fontSize: 22 }}>{rec.status === "pending" ? t("rv.waitTitle") : t("rv.procTitle")}</h2>
       <p className="muted" style={{ marginTop: 8 }}>
         {rec.status === "pending"
-          ? "Oldingi yozuv tugashi bilan ishlov boshlanadi."
-          : `${rec.stage || "Boshlanmoqda"} · ${rec.progress}%`}
+          ? t("rv.waitSub")
+          : `${translateStage(rec.stage, lang) || (lang === "ru" ? "Запуск" : lang === "en" ? "Starting" : "Boshlanmoqda")} · ${rec.progress}%`}
       </p>
       <div className="bar" style={{ maxWidth: 520, margin: "18px auto 0" }}>
         <i style={{ width: `${rec.progress}%` }} />
       </div>
       <div className="proc-steps">
-        {STEPS.map(([, label], i) => {
+        {STEP_KEYS.map((key, i) => {
           const state = rec.status === "pending" ? "" : i < stepIdx ? "done" : i === stepIdx ? "now" : "";
           return (
-            <div key={label} className={`proc-step ${state}`}>
+            <div key={key} className={`proc-step ${state}`}>
               {state === "done" ? <Check size={17} /> : state === "now" ? <span className="spinner" /> : <span style={{ height: 17 }}>{i + 1}</span>}
-              {label}
+              {t(key)}
             </div>
           );
         })}
       </div>
       <p className="muted small" style={{ marginTop: 18 }}>
-        Sahifani yopishingiz mumkin — ishlov serverda davom etadi va tugagach bildirishnoma keladi.
+        {t("rv.procNote")}
       </p>
     </section>
   );
 }
 
 function SpeakerRow({ s, color, utts, others, onRename, onMerge, onRemember, seek }) {
+  const { lang, t } = useI18n();
   const [name, setName] = useState(s.name || "");
   useEffect(() => setName(s.name || ""), [s.name]);
   const own = utts.filter((u) => u.speaker === s.id);
   const secs = own.reduce((a, u) => a + (u.end - u.start), 0);
   const sample = own.reduce((best, u) => (!best || u.end - u.start > best.end - best.start ? u : best), null);
   const suggestTarget = !s.name && s.matched_profile ? others.find((o) => o.matched_profile === s.matched_profile && o.name) : null;
+  const placeholderLabel = translateSpeakerLabel(s.label, lang);
+  const badgePrefix = lang === "ru" ? "С " : lang === "en" ? "S " : "G ";
   return (
     <div className="speaker">
       <span className="avatar sm" style={{ background: color }}>
-        {initials(name || s.label.replace(/\D+/, "G "))}
+        {initials(name || s.label.replace(/\D+/, badgePrefix))}
       </span>
       <div style={{ minWidth: 0 }}>
         <input
           className="input"
           value={name}
-          placeholder={s.label}
+          placeholder={placeholderLabel}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => onRename(s, name.trim())}
           onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
-          aria-label={`${s.label} nomi`}
+          aria-label={t("rv.speakerNameAria", { label: placeholderLabel })}
         />
         {s.matched_profile && (s.name || "") === s.matched_profile_name && (
           <div className={`voice-tag ${s.match_score >= 0.999 ? "saved" : ""}`}>
             <Fingerprint size={12} />
-            {s.match_score >= 0.999 ? "Ovoz eslab qolingan" : `Ovozidan tanildi · ${Math.round(s.match_score * 100)}%`}
+            {s.match_score >= 0.999 ? t("rv.voiceSaved") : t("rv.voiceMatched", { pct: Math.round(s.match_score * 100) })}
           </div>
         )}
         {s.matched_profile && !s.name && suggestTarget && (
-          <button className="voice-tag suggest" onClick={() => onMerge(s, suggestTarget)} title="Tizim bitta odamni ikkiga ajratgan bo'lishi mumkin">
-            <Fingerprint size={12} /> «{s.matched_profile_name}» ovoziga o'xshaydi · birlashtirish
+          <button className="voice-tag suggest" onClick={() => onMerge(s, suggestTarget)} title={t("rv.mergeSuggestTitle")}>
+            <Fingerprint size={12} /> {t("rv.mergeSuggest", { name: s.matched_profile_name })}
           </button>
         )}
         <div className="meta">
-          <span>{own.length} jumla</span>
+          <span>{t("rv.uttsCount", { n: own.length })}</span>
           <span>{fmtTime(secs)}</span>
           {others.length > 0 && (
             <select
               className="merge-pick"
               value=""
               onChange={(e) => e.target.value && onMerge(s, others.find((o) => o.id === Number(e.target.value)))}
-              aria-label="Boshqa gapiruvchiga qo'shish"
+              aria-label={t("rv.mergePickAria")}
             >
-              <option value="">Birlashtirish…</option>
+              <option value="">{t("rv.mergePick")}</option>
               {others.map((o) => (
                 <option key={o.id} value={o.id}>
                   → {o.display_name}
@@ -678,15 +678,15 @@ function SpeakerRow({ s, color, utts, others, onRename, onMerge, onRemember, see
       </div>
       <div className="speaker-actions">
         {sample && (
-          <button className="tool" title="Ovozini eshitish" aria-label="Ovozini eshitish" onClick={() => seek(sample.start, { stopAt: sample.end + 0.2 })}>
+          <button className="tool" title={t("rv.listenVoice")} aria-label={t("rv.listenVoice")} onClick={() => seek(sample.start, { stopAt: sample.end + 0.2 })}>
             <Volume2 size={17} />
           </button>
         )}
         {!(s.matched_profile && s.match_score >= 0.999) && (
           <button
             className="tool"
-            title={name.trim() ? "Ovozni eslab qolish" : "Avval nom bering, keyin ovozni eslab qoling"}
-            aria-label="Ovozni eslab qolish"
+            title={name.trim() ? t("rv.rememberVoice") : t("rv.rememberVoiceHint")}
+            aria-label={t("rv.rememberVoice")}
             disabled={!name.trim() || name.trim() !== (s.name || "")}
             onClick={() => onRemember(s)}
           >
@@ -699,6 +699,7 @@ function SpeakerRow({ s, color, utts, others, onRename, onMerge, onRemember, see
 }
 
 const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speakers, isActive, activeTok, hl, selected, seek, patchUtt, onHistory }) {
+  const { lang, t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(u.text);
   const [saving, setSaving] = useState(false);
@@ -718,12 +719,13 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
   };
   const toggleVerified = () => patchUtt(u.id, { verified: !u.verified }).catch((e) => alert(e.message));
   const color = speaker?.color || "#64707d";
-  const name = speaker?.display_name || "Noma'lum";
+  const name = speaker?.display_name || t("common.unknown");
+  const badgePrefix = lang === "ru" ? "С " : lang === "en" ? "S " : "G ";
 
   return (
     <article className={`utt ${isActive ? "active" : ""} ${selected ? "selected" : ""} ${u.verified ? "verified" : ""}`} data-idx={idx}>
       <span className="utt-av" style={{ background: color }}>
-        {initials(speaker?.name || name.replace(/\D+/, "G "))}
+        {initials(speaker?.name || (speaker?.label || name).replace(/\D+/, badgePrefix))}
       </span>
       <div style={{ minWidth: 0 }}>
         <div className="utt-head">
@@ -732,7 +734,7 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
             value={u.speaker ?? ""}
             style={{ color }}
             onChange={(e) => patchUtt(u.id, { speaker: e.target.value ? Number(e.target.value) : null }).catch((x) => alert(x.message))}
-            aria-label="Gapiruvchi"
+            aria-label={t("rv.speakerAria")}
           >
             {speakers.map((s) => (
               <option key={s.id} value={s.id}>
@@ -740,17 +742,17 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
               </option>
             ))}
           </select>
-          <button className="ts" onClick={() => seek(u.start)} title="Shu joydan eshitish">
+          <button className="ts" onClick={() => seek(u.start)} title={t("rv.seekHere")}>
             {fmtTime(u.start)}
           </button>
           {u.language && <span className="chip chip-lang">{u.language}</span>}
           {u.edited && (
-            <button className="chip chip-edit" style={{ border: 0, cursor: "pointer" }} onClick={() => onHistory(u.id)} title={"Avtomatik matn:\n" + u.original_text + "\n\nTarixni ko'rish uchun bosing"}>
-              <History size={12} /> Tahrirlangan
+            <button className="chip chip-edit" style={{ border: 0, cursor: "pointer" }} onClick={() => onHistory(u.id)} title={t("rv.origTip", { text: u.original_text })}>
+              <History size={12} /> {t("rv.edited")}
             </button>
           )}
           <div className="utt-tools">
-            <button className="tool" onClick={() => seek(u.start, { stopAt: u.end + 0.2 })} title="Faqat shu jumlani eshitish" aria-label="Jumlani eshitish">
+            <button className="tool" onClick={() => seek(u.start, { stopAt: u.end + 0.2 })} title={t("rv.listenUtt")} aria-label={t("rv.listenUttAria")}>
               <Volume2 size={17} />
             </button>
             {!editing && (
@@ -760,14 +762,14 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
                   setDraft(u.text);
                   setEditing(true);
                 }}
-                title="Tahrirlash"
-                aria-label="Tahrirlash"
+                title={t("rv.edit")}
+                aria-label={t("rv.edit")}
               >
                 <Pencil size={16} />
               </button>
             )}
-            <button className={`verify-btn ${u.verified ? "on" : ""}`} onClick={toggleVerified} title="Audio bilan solishtirib tekshirdim">
-              <Check size={14} strokeWidth={2.6} /> {u.verified ? "Tekshirildi" : "Tekshirish"}
+            <button className={`verify-btn ${u.verified ? "on" : ""}`} onClick={toggleVerified} title={t("rv.verifyTip")}>
+              <Check size={14} strokeWidth={2.6} /> {u.verified ? t("rv.verified") : t("rv.verify")}
             </button>
           </div>
         </div>
@@ -788,21 +790,21 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
             {err && <div className="form-error" style={{ marginTop: 6 }}>{err}</div>}
             <div className="row">
               <button className="btn btn-dark btn-sm" onClick={save} disabled={saving || !draft.trim()}>
-                {saving ? "Saqlanmoqda…" : "Saqlash"}
+                {saving ? t("common.saving") : t("common.save")}
               </button>
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>
-                Bekor qilish
+                {t("common.cancel")}
               </button>
               <button className="btn btn-ghost btn-sm" onClick={() => seek(u.start, { stopAt: u.end + 0.2 })}>
-                <Volume2 size={15} /> Eshitish
+                <Volume2 size={15} /> {t("rv.listen")}
               </button>
               {draft !== u.original_text && (
                 <button className="btn btn-ghost btn-sm" onClick={() => setDraft(u.original_text)}>
-                  <Undo2 size={15} /> Avtomatik matn
+                  <Undo2 size={15} /> {t("rv.origTextBtn")}
                 </button>
               )}
               <span className="muted xs" style={{ marginLeft: "auto" }}>
-                Ctrl + Enter — saqlash
+                {t("rv.ctrlEnterSave")}
               </span>
             </div>
           </div>
@@ -813,7 +815,7 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
                 key={k}
                 className={`w${k === activeTok ? " cur" : ""}${hl?.has(k) ? " hl" : ""}${tk.s !== null ? " timed" : ""}${tk.p < 0.5 ? " low" : ""}`}
                 onClick={tk.s !== null ? () => seek(tk.s) : undefined}
-                title={tk.p < 0.5 ? "Bu so'z noaniq eshitilgan — tekshiring" : undefined}
+                title={tk.p < 0.5 ? t("rv.lowConfTip") : undefined}
               >
                 {tk.t}{" "}
               </span>
@@ -826,19 +828,20 @@ const UtteranceRow = memo(function UtteranceRow({ idx, u, tokens, speaker, speak
 });
 
 function MetaSheet({ rec, onClose, onSaved }) {
+  const { t } = useI18n();
   const fields = [
-    ["title", "Nomi"],
-    ["case_number", "Ish raqami"],
-    ["court_name", "Sud nomi"],
-    ["hearing_date", "Majlis sanasi", "date"],
-    ["presiding_judge", "Raislik qiluvchi"],
-    ["secretary", "Sud majlisi kotibi"],
+    ["title", t("meta.title")],
+    ["case_number", t("meta.caseNum")],
+    ["court_name", t("meta.court")],
+    ["hearing_date", t("meta.date"), "date"],
+    ["presiding_judge", t("rv.judge")],
+    ["secretary", t("rv.secretary")],
   ];
   const [form, setForm] = useState(Object.fromEntries(fields.map(([k]) => [k, rec[k] || ""])));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    if (!form.title.trim()) return setErr("Nomini kiriting.");
+    if (!form.title.trim()) return setErr(t("rv.needTitle"));
     setBusy(true);
     try {
       onSaved(await api(`/api/recordings/${rec.id}/`, { method: "PATCH", body: { ...form, hearing_date: form.hearing_date || null } }));
@@ -850,21 +853,21 @@ function MetaSheet({ rec, onClose, onSaved }) {
   };
   return (
     <Sheet
-      title="Majlis rekvizitlari"
+      title={t("rv.metaTitle")}
       onClose={onClose}
       footer={
         <div className="sheet-actions">
           <button className="btn btn-soft" onClick={onClose}>
-            Bekor qilish
+            {t("common.cancel")}
           </button>
           <button className="btn btn-dark" onClick={save} disabled={busy}>
-            Saqlash
+            {t("common.save")}
           </button>
         </div>
       }
     >
       <p className="muted small" style={{ marginTop: -8, marginBottom: 14 }}>
-        Bu ma'lumotlar bayonnoma hujjatining sarlavha qismiga yoziladi.
+        {t("rv.metaSub")}
       </p>
       <div className="stack">
         {fields.map(([k, label, type]) => (
@@ -880,6 +883,8 @@ function MetaSheet({ rec, onClose, onSaved }) {
 }
 
 function ReprocessSheet({ rec, onClose, onDone }) {
+  const { lang, t } = useI18n();
+  const langLabels = getLangLabels(lang);
   const [language, setLanguage] = useState(rec.language);
   const [num, setNum] = useState(rec.num_speakers || "");
   const [err, setErr] = useState("");
@@ -890,7 +895,7 @@ function ReprocessSheet({ rec, onClose, onDone }) {
       await api(`/api/recordings/${rec.id}/reprocess/`, { method: "POST", body });
     } catch (e) {
       if (!e.data?.needs_confirm) return setErr(e.message);
-      if (!confirm("Tahrirlangan va tekshirilgan jumlalar o'chib ketadi. Davom etasizmi?")) return;
+      if (!confirm(t("rv.confirmReprocess"))) return;
       try {
         await api(`/api/recordings/${rec.id}/reprocess/`, { method: "POST", body: { ...body, confirm: true } });
       } catch (e2) {
@@ -902,27 +907,27 @@ function ReprocessSheet({ rec, onClose, onDone }) {
   };
   return (
     <Sheet
-      title="Qayta ishlash"
+      title={t("common.reprocess")}
       onClose={onClose}
       footer={
         <div className="sheet-actions">
           <button className="btn btn-soft" onClick={onClose}>
-            Bekor qilish
+            {t("common.cancel")}
           </button>
           <button className="btn btn-dark" onClick={run}>
-            <RefreshCw size={16} /> Boshlash
+            <RefreshCw size={16} /> {t("rv.start")}
           </button>
         </div>
       }
     >
       <div className="stack">
         <p className="muted small" style={{ marginTop: -8 }}>
-          Til yoki gapiruvchilar sonini aniqlashtirsangiz, natija odatda yaxshilanadi.
+          {t("rv.reprocessSub")}
         </p>
         <label className="field">
-          <span>Majlis tili</span>
+          <span>{t("meta.lang")}</span>
           <select className="select" value={language} onChange={(e) => setLanguage(e.target.value)}>
-            {Object.entries(LANG_LABELS).map(([k, v]) => (
+            {Object.entries(langLabels).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
@@ -931,9 +936,9 @@ function ReprocessSheet({ rec, onClose, onDone }) {
         </label>
         <label className="field">
           <span>
-            Gapiruvchilar soni <small>· ixtiyoriy</small>
+            {t("meta.speakers")} <small>· {t("common.optional")}</small>
           </span>
-          <input className="input" type="number" min="1" max="12" value={num} placeholder="Avtomatik" onChange={(e) => setNum(e.target.value)} />
+          <input className="input" type="number" min="1" max="12" value={num} placeholder={t("common.auto")} onChange={(e) => setNum(e.target.value)} />
         </label>
         {err && <div className="form-error">{err}</div>}
       </div>

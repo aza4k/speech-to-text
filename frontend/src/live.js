@@ -1,5 +1,3 @@
-// Jonli rejim: mikrofon ovozini 16 kHz PCM (int16) ga o'girib, serverga har ~1 s da yuboradi
-// va tayyor matnni so'rab turadi. Tarmoq uzilsa bo'laklar navbatda qoladi va keyin yuboriladi.
 import { api, ensureCsrf } from "./api.js";
 
 const TARGET_SR = 16000;
@@ -10,8 +8,6 @@ function getCookie(name) {
   return m ? decodeURIComponent(m[2]) : "";
 }
 
-/** Oddiy chiziqli interpolyatsiya bilan qayta diskretlash (48k/44.1k → 16k).
- *  `carry` oldingi bo'lakdan qolgan namunalar va kasr o'rnini saqlaydi (bo'laklar chegarasida uzilish bo'lmasin). */
 function resample(input, fromSr, carry) {
   const ratio = fromSr / TARGET_SR;
   let buf = input;
@@ -39,8 +35,8 @@ export class LiveTranscriber {
     this.onUpdate = onUpdate;
     this.language = language;
     this.id = null;
-    this.sent = 0; // serverga yetkazilgan baytlar
-    this.pending = []; // Int16Array bo'laklari
+    this.sent = 0;
+    this.pending = [];
     this.acc = [];
     this.carry = { pos: 0, tail: null };
     this.paused = false;
@@ -53,7 +49,6 @@ export class LiveTranscriber {
     const s = await api("/api/live/", { method: "POST", body: { language: this.language } });
     this.id = s.id;
     this.onUpdate?.(s);
-    // ScriptProcessor barcha brauzerlarda ishlaydi (AudioWorklet HTTP/eski Safari'da muammoli)
     const proc = ctx.createScriptProcessor(4096, 1, 1);
     const mute = ctx.createGain();
     mute.gain.value = 0;
@@ -106,19 +101,18 @@ export class LiveTranscriber {
         if (res.status === 409) {
           const d = await res.json().catch(() => ({}));
           if (typeof d.size === "number" && d.size > this.sent) {
-            this.sent = d.size; // server oldinroq qabul qilgan — davom etamiz
+            this.sent = d.size;
             this.pending.shift();
             continue;
           }
           this.failed = true;
           break;
         }
-        if (!res.ok) break; // keyinroq qayta urinamiz
+        if (!res.ok) break;
         this.sent = (await res.json()).size;
         this.pending.shift();
       }
     } catch {
-      /* tarmoq uzildi — bo'laklar navbatda qoladi */
     } finally {
       this.sending = false;
     }
@@ -135,7 +129,6 @@ export class LiveTranscriber {
     }
   }
 
-  /** Yozuv to'xtadi: qolgan audioni yuborib, server oxirgi jumlani yakunlashini kutamiz */
   async stop() {
     if (this.closed) return;
     this.closed = true;
@@ -143,7 +136,6 @@ export class LiveTranscriber {
     try {
       this.proc?.disconnect();
     } catch {
-      /* allaqachon uzilgan */
     }
     if (!this.id) return;
     await this.flush();
@@ -154,9 +146,7 @@ export class LiveTranscriber {
     try {
       this.onUpdate?.(await api(`/api/live/${this.id}/finish/`, { method: "POST" }));
     } catch {
-      /* server oxir-oqibat o'zi yopadi */
     }
-    // yakuniy matnni ~30 s gacha kutamiz
     clearInterval(this.pollTimer);
     for (let i = 0; i < 30; i++) {
       const s = await this.poll();
@@ -172,7 +162,6 @@ export class LiveTranscriber {
     try {
       this.proc?.disconnect();
     } catch {
-      /* */
     }
   }
 }

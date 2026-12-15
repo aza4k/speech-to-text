@@ -1,25 +1,3 @@
-"""Nutqni matnga aylantirish yadrosi: modellar, tilni aniqlash va til bo'yicha marshrutlash.
-
-Fayl yuklangandagi pipeline ham, jonli rejim ham shu moduldan foydalanadi.
-
-Til qanday aniqlanadi (o'zbek / rus), bir nechta mustaqil signal birlashtiriladi:
-
-1. **Til aniqlovchi model** (`AIP_LID_MODEL`, odatda asl ko'p tilli Whisper). O'zbekchaga
-   fine-tune qilingan model til aniqlashda o'zbekchaga og'adi, shuning uchun asosiy signal
-   neytral modeldan olinadi. Ehtimollar faqat uz va ru orasida qayta normallanadi.
-2. **Kontekst:** shu gapiruvchining oldingi tili va yaqindagi bo'lak tili (yumshoq prior).
-3. **Yozuv tekshiruvi:** dekodlangan matnning alifbosi. O'zbek modeli lotincha yozadi;
-   agar u "o'zbekcha" deb kirillcha ruscha matn chiqarsa yoki rus modeli lotincha o'zbek
-   so'zlarini chiqarsa, til noto'g'ri tanlangan.
-4. **Shubhali joyda ikki tilda dekodlash:** ishonch past bo'lsa, bo'lak ikkala tilda (har biri
-   o'z modelida) dekodlanadi va so'z ishonchi, alifbo mosligi va til ehtimoli bo'yicha eng
-   yaxshisi tanlanadi.
-
-Model marshruti: o'zbekcha bo'laklar `AIP_STT_MODEL` (o'zbekchaga moslangan), ruscha
-bo'laklar `AIP_STT_MODEL_RU` (asl ko'p tilli Whisper, masalan large-v3-turbo). O'zbekchaga
-fine-tune qilingan kichik model ruschani yomonlashtirgan ("зовут" → "зовод"), shuning uchun
-ruscha nutq kuchli ko'p tilli modelga yuboriladi.
-"""
 from __future__ import annotations
 
 import logging
@@ -35,7 +13,6 @@ log = logging.getLogger(__name__)
 SR = 16000
 LANGS = ("uz", "ru")
 
-# ---------------------------------------------------------------- modellar
 
 _lock = threading.Lock()
 _models: dict = {}
@@ -46,7 +23,6 @@ def model_exists(path: str | None) -> bool:
 
 
 def get_model(path: str, compute: str, threads: int):
-    """Bir xil yo'ldagi model jarayon ichida bir marta yuklanadi."""
     with _lock:
         if path not in _models:
             from faster_whisper import WhisperModel
@@ -58,14 +34,13 @@ def get_model(path: str, compute: str, threads: int):
 
 @dataclass
 class Engine:
-    """Tilga qarab model tanlaydigan va tilni aniqlaydigan dvigatel."""
 
     uz_model: object
     ru_model: object
-    lid_model: object | None = None      # neytral til aniqlovchi (None → uz_model)
+    lid_model: object | None = None
     beam: int = 1
-    hotwords: dict = field(default_factory=dict)   # til -> "ism1 ism2 ..."
-    prompts: dict = field(default_factory=dict)    # til -> initial_prompt
+    hotwords: dict = field(default_factory=dict)
+    prompts: dict = field(default_factory=dict)
 
     @classmethod
     def from_cfg(cls, cfg: dict) -> "Engine":
@@ -76,7 +51,7 @@ class Engine:
         lid_path = cfg.get("lid_model")
         if model_exists(lid_path):
             lid = get_model(lid_path, compute, threads)
-        else:  # alohida LID modeli bo'lmasa, ko'p tilli rus modeli yaxshiroq hakam
+        else:
             lid = ru if ru is not uz else None
         return cls(uz_model=uz, ru_model=ru, lid_model=lid, beam=cfg.get("beam", 1),
                    hotwords=cfg.get("hotwords") or {}, prompts=cfg.get("prompts") or {})
@@ -85,16 +60,12 @@ class Engine:
         return self.ru_model if lang == "ru" else self.uz_model
 
 
-# ---------------------------------------------------------------- til ehtimollari
-
 def lang_probs(model, clip: np.ndarray) -> dict[str, float]:
-    """Model bo'yicha P(uz), P(ru), faqat shu ikki til orasida normallangan."""
     try:
         _, _, probs = model.detect_language(audio=clip)
-    except Exception:  # noqa: BLE001 — juda qisqa bo'lak va h.k.
+    except Exception:
         return {"uz": 0.5, "ru": 0.5}
     p = {k: float(v) for k, v in probs if k in LANGS}
-    # Kichik ko'p tilli modellar o'zbekchani ba'zan qozoq/turk/tojik deb biladi: ularni uz ga qo'shamiz
     p["uz"] = p.get("uz", 0.0) + sum(float(v) for k, v in probs if k in ("kk", "tr", "tg", "tk", "ky", "az")) * 0.5
     total = p.get("uz", 0.0) + p.get("ru", 0.0)
     if total <= 1e-6:
@@ -102,20 +73,17 @@ def lang_probs(model, clip: np.ndarray) -> dict[str, float]:
     return {k: p.get(k, 0.0) / total for k in LANGS}
 
 
-# ---------------------------------------------------------------- alifbo tekshiruvi
-
 _CYR = re.compile(r"[Ѐ-ӿ]")
 _LAT = re.compile(r"[A-Za-z]")
-_RU_ONLY = set("ыщЫЩ")                 # o'zbek kirill yozuvida deyarli uchramaydi
-_UZ_CYR_ONLY = set("ўқғҳЎҚҒҲ")          # rus tilida yo'q
+_RU_ONLY = set("ыщЫЩ")
+_UZ_CYR_ONLY = set("ўқғҳЎҚҒҲ")
 _UZ_LAT_MARK = re.compile(r"(o['ʻ‘’`]|g['ʻ‘’`]|\bsh|\bch|ng\b)", re.I)
 
 
 def script_fit(text: str, lang: str) -> float:
-    """Matn alifbosi tanlangan tilga qanchalik mos: 1 — to'liq mos, 0 — umuman mos emas."""
     letters = [c for c in text if c.isalpha()]
     if len(letters) < 4:
-        return 0.75  # juda qisqa — xulosa qilmaymiz
+        return 0.75
     cyr = sum(1 for c in letters if _CYR.match(c))
     lat = sum(1 for c in letters if _LAT.match(c))
     cyr_share = cyr / len(letters)
@@ -126,7 +94,6 @@ def script_fit(text: str, lang: str) -> float:
         if lat and _UZ_LAT_MARK.search(text):
             fit -= 0.25
         return max(0.0, min(1.0, fit))
-    # uz: o'zbek modeli lotincha yozadi; kirillcha bo'lsa — faqat o'zbek harflari bo'lsagina mos
     if cyr_share < 0.3:
         return 1.0 if lat else 0.75
     uz_cyr = any(c in _UZ_CYR_ONLY for c in text)
@@ -136,12 +103,10 @@ def script_fit(text: str, lang: str) -> float:
     return max(0.0, 1.0 - cyr_share)
 
 
-# ---------------------------------------------------------------- dekodlash
-
 @dataclass
 class DWord:
     w: str
-    s: float   # bo'lak ichidagi vaqt (soniya)
+    s: float
     e: float
     p: float
 
@@ -150,9 +115,9 @@ class DWord:
 class Decoded:
     lang: str
     words: list[DWord]
-    lid: float = 0.5           # tanlangan til ehtimoli
-    score: float = 0.0          # yakuniy ball (taqqoslash uchun)
-    tried: tuple = ()           # qaysi tillar sinab ko'rildi
+    lid: float = 0.5
+    score: float = 0.0
+    tried: tuple = ()
 
     @property
     def text(self) -> str:
@@ -160,8 +125,6 @@ class Decoded:
 
 
 def collapse_repeats(words, max_n: int = 4, min_rep: int = 3):
-    """Whisper ba'zan bir iborani takrorlab yuboradi ("qo'lga ko'p qo'lga ko'p qo'lga ko'p").
-    Ketma-ket >= min_rep marta takrorlangan 1..max_n so'zli iborani bittaga qisqartiradi."""
     words = list(words)
     key = [w.word.strip().lower().strip(".,!?") for w in words]
     i, out = 0, []
@@ -190,7 +153,7 @@ def _run(model, clip, lang, fast, beam, hotwords, prompt):
         language=lang,
         beam_size=1 if fast else beam,
         word_timestamps=True,
-        vad_filter=False,  # bo'lak allaqachon nutq
+        vad_filter=False,
         condition_on_previous_text=False,
         temperature=[0.0] if fast else [0.0, 0.4],
         hallucination_silence_threshold=None if fast else 1.5,
@@ -203,8 +166,6 @@ def _run(model, clip, lang, fast, beam, hotwords, prompt):
 
 def decode(engine: Engine, clip: np.ndarray, lang: str, fast: bool = False) -> list[DWord]:
     model = engine.model_for(lang)
-    # O'zbekchaga fine-tune qilingan model hotwords bilan butunlay bo'sh natija qaytaradi
-    # (sinovda: 14 so'z → 0 so'z). Shuning uchun hotwords faqat asl ko'p tilli modelga beriladi.
     hot = None if model is engine.uz_model else (engine.hotwords.get(lang) or None)
     prompt = engine.prompts.get(lang) or None
     segments = _run(model, clip, lang, fast, engine.beam, hot, prompt)
@@ -214,7 +175,7 @@ def decode(engine: Engine, clip: np.ndarray, lang: str, fast: bool = False) -> l
     out: list[DWord] = []
     for seg in segments:
         if seg.no_speech_prob > 0.8 and seg.avg_logprob < -0.8:
-            continue  # sukunatdagi "gallyutsinatsiya"
+            continue
         for w in collapse_repeats(seg.words or []):
             if w.word.strip():
                 out.append(DWord(w=w.word, s=float(w.start), e=float(w.end), p=float(w.probability)))
@@ -222,29 +183,23 @@ def decode(engine: Engine, clip: np.ndarray, lang: str, fast: bool = False) -> l
 
 
 def quality(words: list[DWord], lang: str, lid: float) -> float:
-    """Ikki tildagi dekodlashni solishtirish uchun ball (0..1 atrofida)."""
     if not words:
         return 0.0
-    # uzun so'zlarga ko'proq og'irlik: qisqa yuklama so'zlar ikkala tilda ham ishonchli chiqadi
     wts = [max(1, len(w.w.strip())) for w in words]
     conf = sum(w.p * k for w, k in zip(words, wts)) / sum(wts)
     text = "".join(w.w for w in words)
     return 0.45 * conf + 0.30 * script_fit(text, lang) + 0.25 * lid
 
 
-# ---------------------------------------------------------------- til qarori
-
 @dataclass
 class LangContext:
-    """Bitta yozuv (yoki jonli sessiya) davomidagi til xotirasi."""
 
     forced: str | None = None
-    speaker_lang: dict = field(default_factory=dict)   # spk -> (til, ishonch)
-    last: tuple | None = None                          # (oxirgi bo'lak oxiri, til)
-    totals: dict = field(default_factory=dict)          # til -> soniya
+    speaker_lang: dict = field(default_factory=dict)
+    last: tuple | None = None
+    totals: dict = field(default_factory=dict)
 
     def prior(self, spk, start: float) -> dict[str, float]:
-        """Kontekstdan keladigan yumshoq ehtimol (0.5 — neytral)."""
         p_ru = 0.5
         if spk in self.speaker_lang:
             lang, conf = self.speaker_lang[spk]
@@ -266,7 +221,6 @@ class LangContext:
 
 
 def _fuse(*dists: tuple[dict, float]) -> dict[str, float]:
-    """Ehtimollarni log-chiziqli birlashtirish (og'irliklar bilan)."""
     logit = 0.0
     for d, w in dists:
         p = min(0.995, max(0.005, d["ru"]))
@@ -275,13 +229,12 @@ def _fuse(*dists: tuple[dict, float]) -> dict[str, float]:
     return {"ru": p_ru, "uz": 1 - p_ru}
 
 
-CONFIDENT = 0.82      # bundan yuqori bo'lsa bitta tilda dekodlanadi
-SCRIPT_OK = 0.55      # alifbo mosligi bundan past bo'lsa, ikkinchi til ham sinab ko'riladi
+CONFIDENT = 0.82
+SCRIPT_OK = 0.55
 
 
 def transcribe_clip(engine: Engine, clip: np.ndarray, ctx: LangContext, spk=None, start: float = 0.0,
                     end: float | None = None, fast: bool = False) -> Decoded:
-    """Bitta bo'lakni tilini aniqlab, mos modelda matnga aylantiradi."""
     end = start + len(clip) / SR if end is None else end
     if ctx.forced in LANGS:
         words = decode(engine, clip, ctx.forced, fast)
@@ -292,10 +245,8 @@ def transcribe_clip(engine: Engine, clip: np.ndarray, ctx: LangContext, spk=None
     signals = []
     lid_model = engine.lid_model or engine.uz_model
     signals.append((lang_probs(lid_model, clip), 1.0))
-    # Neytral model ikkilansa, o'zbek modelining fikri ham so'raladi (u o'zbekchani yaxshi taniydi)
     if engine.lid_model is not None and not fast and 0.25 < signals[0][0]["ru"] < 0.75:
         signals.append((lang_probs(engine.uz_model, clip), 0.6))
-    # Qisqa bo'lakda akustik signal kuchsiz — kontekstga ko'proq ishonamiz
     signals.append((ctx.prior(spk, start), 1.0 if dur < 2.5 else 0.6))
     p = _fuse(*signals)
     first = "ru" if p["ru"] >= 0.5 else "uz"
@@ -313,14 +264,11 @@ def transcribe_clip(engine: Engine, clip: np.ndarray, ctx: LangContext, spk=None
             log.debug("Til almashtirildi %s→%s (%.2f > %.2f): %s", first, other, alt.score, best.score, alt.text[:60])
             best = alt
     elif need_second and fast and script_fit(best.text, first) < 0.3:
-        # Jonli rejimda faqat alifbo aniq mos kelmasa qayta dekodlaymiz
         other = "uz" if first == "ru" else "ru"
         best = Decoded(other, decode(engine, clip, other, fast), p[other], 0.0, (first, other))
     ctx.remember(spk, start, end, best.lang, best.lid)
     return best
 
-
-# ---------------------------------------------------------------- ismlar va atamalar lug'ati
 
 UZ_TERMS = ("sudlanuvchi jabrlanuvchi guvoh prokuror advokat himoyachi iltimosnoma ajrim hukm "
             "da'vogar javobgar moddasi")
@@ -328,10 +276,6 @@ RU_TERMS = "подсудимый потерпевший свидетель пр�
 
 
 def build_vocab(names: list[str], extra: str = "") -> tuple[dict, dict]:
-    """Ish rekvizitlaridagi ismlardan va yuridik atamalardan hotwords tuzadi.
-
-    Whisper prompti cheklangan (~224 token), shuning uchun ro'yxat qisqa ushlanadi.
-    """
     seen, toks = set(), []
     for n in names + [extra]:
         for t in re.split(r"[\s,;]+", n or ""):
@@ -341,5 +285,4 @@ def build_vocab(names: list[str], extra: str = "") -> tuple[dict, dict]:
                 toks.append(t)
     names_str = " ".join(toks[:30])
     hot = {"uz": f"{names_str} {UZ_TERMS}".strip(), "ru": f"{names_str} {RU_TERMS}".strip()}
-    # initial_prompt ataylab berilmaydi: sukunatda Whisper prompt matnini "takrorlab" yuborishi mumkin
     return hot, {}

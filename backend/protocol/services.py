@@ -1,4 +1,3 @@
-"""Yozuvni qayta ishlash va natijani bazaga saqlash."""
 from __future__ import annotations
 
 import logging
@@ -19,7 +18,6 @@ SPEAKER_LABEL = "Gapiruvchi {}"
 
 
 def vocab_names(rec: Recording) -> list[str]:
-    """Majlisga tegishli ismlar: rekvizitlar, oldingi nomlangan ishtirokchilar, tanish ovozlar."""
     names = [rec.presiding_judge, rec.secretary, rec.court_name]
     names += list(rec.speakers.exclude(name="").values_list("name", flat=True))
     names += list(VoiceProfile.objects.filter(owner=rec.owner).values_list("name", flat=True)[:20])
@@ -67,7 +65,6 @@ def pipeline_config(rec: Recording) -> dict:
 
 
 class _Progress:
-    """Bazaga juda tez-tez yozmaslik uchun (har 1.5 s yoki bosqich o'zgarganda). Har bir yozuv uchun yangi."""
 
     def __init__(self, rec_id: int):
         self.rec_id, self.t, self.pct, self.stage = rec_id, 0.0, -1, ""
@@ -100,7 +97,7 @@ def process_recording(rec: Recording) -> None:
         pipeline.make_playback(src, playback)
         try:
             pipeline.write_peaks(playback, work / "peaks.json")
-        except Exception:  # noqa: BLE001 — waveform ixtiyoriy
+        except Exception:
             log.warning("Waveform hisoblanmadi: #%s", rec_id)
         t_playback = round(time.monotonic() - t_pb0, 1)
 
@@ -108,7 +105,6 @@ def process_recording(rec: Recording) -> None:
 
         t_save0 = time.monotonic()
         with transaction.atomic():
-            # Qayta ishlash paytida yozuv o'chirilgan bo'lsa — qayta yaratmaymiz
             if not Recording.objects.select_for_update().filter(pk=rec_id).exists():
                 log.info("Yozuv #%s qayta ishlash paytida o'chirilgan", rec_id)
                 return
@@ -122,7 +118,6 @@ def process_recording(rec: Recording) -> None:
                 prof, score = names.get(i) or similar.get(i) or (None, None)
                 spk_objs[i] = Speaker.objects.create(
                     recording=rec, label=SPEAKER_LABEL.format(i + 1), order=i,
-                    # o'xshash (lekin tasdiqlanmagan) bo'lak avtomatik nomlanmaydi — faqat taklif
                     name=prof.name if i in names else "", embedding=emb, voice_seconds=secs,
                     matched_profile=prof, match_score=round(score, 3) if prof else None,
                 )
@@ -154,7 +149,6 @@ def process_recording(rec: Recording) -> None:
             rec.error = ""
             rec.processing_seconds = total_secs
             rec.stage_timings = timings
-            # Faqat worker maydonlarini yangilaymiz: shu paytda kotib o'zgartirgan rekvizitlar ustidan yozilmasin
             rec.save(update_fields=["playback_file", "duration", "detected_language", "status", "progress", "stage",
                                     "error", "processing_seconds", "stage_timings", "updated_at"])
             audit.log(rec, None, AuditEvent.Action.PROCESSED, after={
@@ -164,7 +158,7 @@ def process_recording(rec: Recording) -> None:
             })
         log.info("Yozuv #%s tayyor: %d jumla, %d gapiruvchi, %.1f s", rec_id, len(result.utterances),
                  len(result.speakers), rec.processing_seconds)
-    except Exception as exc:  # noqa: BLE001 — har qanday xato foydalanuvchiga ko'rsatiladi
+    except Exception as exc:
         log.error("Yozuv #%s xato: %s\n%s", rec_id, exc, traceback.format_exc())
         Recording.objects.filter(pk=rec_id).update(
             status=Recording.Status.ERROR, error=str(exc)[:2000], stage="Xato",
@@ -173,11 +167,6 @@ def process_recording(rec: Recording) -> None:
 
 
 def match_voices(rec: Recording, voices: dict) -> dict:
-    """Majlis ovozlarini kotibning tanish ovozlari bilan solishtiradi.
-
-    Ehtiyotkor qoidalar: o'xshashlik chegaradan yuqori, keyingi eng yaxshi profildan aniq ustun
-    (margin) va bitta profil bitta majlisda faqat bir kishiga beriladi (eng yuqori balldan boshlab).
-    """
     profiles = [(p, p.embedding) for p in VoiceProfile.objects.filter(owner=rec.owner)]
     if not profiles:
         return {}
@@ -199,8 +188,6 @@ def match_voices(rec: Recording, voices: dict) -> dict:
 
 
 def similar_clusters(voices: dict, named: dict) -> dict:
-    """Nomlanmagan gapiruvchi allaqachon tanilgan ovozga juda o'xshasa (diarizatsiya bitta odamni ikkiga
-    bo'lgan bo'lishi mumkin) — birlashtirish taklifi uchun: spk -> (profil, o'xshashlik)."""
     out = {}
     for spk, (emb, _) in voices.items():
         if spk in named or not emb:
@@ -215,7 +202,6 @@ def similar_clusters(voices: dict, named: dict) -> dict:
 
 
 def claim_next() -> Recording | None:
-    """Navbatdagi yozuvni olib, 'processing' holatiga o'tkazadi."""
     close_old_connections()
     with transaction.atomic():
         rec = Recording.objects.filter(status=Recording.Status.PENDING).order_by("created_at").first()
@@ -232,7 +218,6 @@ def claim_next() -> Recording | None:
 
 
 def requeue_stale() -> int:
-    """Worker qayta ishga tushganda, yarim qolgan ishlarni navbatga qaytaradi."""
     return Recording.objects.filter(status=Recording.Status.PROCESSING).update(
         status=Recording.Status.PENDING, stage="Navbatda (qayta)", progress=0, processing_started_at=None,
     )

@@ -2,8 +2,10 @@ import { useState } from "react";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { api } from "../api.js";
 import { Brand, DecoWave } from "../components/ui.jsx";
+import { LangSwitch, useI18n } from "../i18n.jsx";
 
 export default function Login({ onLogin }) {
+  const { t } = useI18n();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -17,7 +19,7 @@ export default function Login({ onLogin }) {
     try {
       onLogin(await api("/api/auth/login/", { method: "POST", body: { username: username.trim(), password } }));
     } catch (err) {
-      setError(err.status === 429 ? "Juda ko'p urinish. Bir daqiqadan so'ng qayta urinib ko'ring." : err.message);
+      setError(err.status === 429 ? t("login.rateLimit") : err.message);
     } finally {
       setBusy(false);
     }
@@ -27,26 +29,29 @@ export default function Login({ onLogin }) {
     <div className="auth">
       <section className="auth-art hero">
         <Brand />
-        <h1>Sud majlisi bayonnomasini daqiqalarda tayyorlang</h1>
-        <p>Audio yozuv matnga aylanadi, har bir gap kim tomonidan va qachon aytilgani belgilanadi. Kerakli joyni bir bosishda asl yozuvdan eshiting.</p>
+        <h1>{t("login.headline")}</h1>
+        <p>{t("login.desc")}</p>
         <div className="art-wave">
           <DecoWave bars={42} seed={0.7} height={110} />
         </div>
       </section>
       <section className="auth-form">
+        <div className="auth-lang">
+          <LangSwitch />
+        </div>
         <form onSubmit={submit}>
           <div>
-            <h2>Tizimga kirish</h2>
+            <h2>{t("login.title")}</h2>
             <p className="muted" style={{ marginTop: 8 }}>
-              Ish joyingiz uchun berilgan login va parolni kiriting.
+              {t("login.sub")}
             </p>
           </div>
           <label className="field">
-            <span>Login</span>
+            <span>{t("login.username")}</span>
             <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoFocus autoComplete="username" />
           </label>
           <label className="field">
-            <span>Parol</span>
+            <span>{t("login.password")}</span>
             <div className="pw-wrap">
               <input
                 className="input"
@@ -56,17 +61,17 @@ export default function Login({ onLogin }) {
                 autoComplete="current-password"
                 style={{ paddingRight: 48 }}
               />
-              <button type="button" className="tool" onClick={() => setShow((v) => !v)} aria-label={show ? "Parolni yashirish" : "Parolni ko'rsatish"}>
+              <button type="button" className="tool" onClick={() => setShow((v) => !v)} aria-label={show ? t("login.hidePw") : t("login.showPw")}>
                 {show ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </label>
           {error && <div className="form-error">{error}</div>}
           <button className="btn btn-dark btn-block" disabled={busy || !username || !password} style={{ height: 52, marginTop: 6 }}>
-            {busy ? <span className="spinner" style={{ borderTopColor: "#fff" }} /> : <>Kirish <ArrowRight size={18} /></>}
+            {busy ? <span className="spinner" style={{ borderTopColor: "#fff" }} /> : <>{t("login.submit")} <ArrowRight size={18} /></>}
           </button>
           <p className="muted xs" style={{ textAlign: "center" }}>
-            Kirish bilan bog'liq muammo bo'lsa, tizim administratoriga murojaat qiling.
+            {t("login.help")}
           </p>
         </form>
       </section>

@@ -1,4 +1,3 @@
-"""Rasmiy sud majlisi bayonnomasini DOCX va TXT ko'rinishida tayyorlash."""
 from __future__ import annotations
 
 import io
@@ -41,7 +40,6 @@ def _format_date(rec: Recording, *, russian: bool) -> str:
 
 
 def _turns(rec: Recording) -> list[dict]:
-    """Ketma-ket kelgan bir gapiruvchining jumlalarini bitta yaxlit nutqqa birlashtiradi."""
     speakers = {s.pk: s.display_name for s in rec.speakers.all()}
     turns: list[dict] = []
     for u in rec.utterances.all():
@@ -223,14 +221,12 @@ def export_docx(rec: Recording) -> bytes:
     russian = _is_russian(rec)
     doc = Document()
 
-    # Texnik izlardan toza rasmiy hujjat xususiyatlari
     props = doc.core_properties
     props.author = (rec.secretary or "").strip()
     props.last_modified_by = (rec.secretary or "").strip()
     props.comments = ""
     props.title = "ПРОТОКОЛ СУДЕБНОГО ЗАСЕДАНИЯ" if russian else "SUD MAJLISI BAYONNOMASI"
 
-    # A4 sahifa va rasmiy sud hoshiyalari (chapdan tikish uchun 3.0 sm)
     section = doc.sections[0]
     section.page_width = Cm(21.0)
     section.page_height = Cm(29.7)
@@ -246,7 +242,6 @@ def export_docx(rec: Recording) -> bytes:
     normal.paragraph_format.space_after = Pt(6)
     normal.paragraph_format.space_before = Pt(0)
 
-    # Sarlavha
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_before = Pt(4)
@@ -266,7 +261,6 @@ def export_docx(rec: Recording) -> bytes:
         sr.bold = True
         _set_run_font(sr, "Times New Roman", 14)
 
-    # Kirish qismi (tabiiy proza shaklida)
     for text in _opening_paragraphs(rec, russian=russian):
         op = doc.add_paragraph()
         op.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -276,7 +270,6 @@ def export_docx(rec: Recording) -> bytes:
         run = op.add_run(text)
         _set_run_font(run, "Times New Roman", 14)
 
-    # Majlis bayoni — gapiruvchilar bo'yicha ravon xatboshilar
     for turn in _turns(rec):
         sp = doc.add_paragraph()
         sp.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -301,7 +294,6 @@ def export_docx(rec: Recording) -> bytes:
             trun = tp.add_run(f"{prefix}{para}")
             _set_run_font(trun, "Times New Roman", 14)
 
-    # Rasmiy imzolar bloki
     spacer = doc.add_paragraph()
     spacer.paragraph_format.space_before = Pt(18)
     spacer.paragraph_format.space_after = Pt(0)

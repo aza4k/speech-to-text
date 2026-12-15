@@ -1,19 +1,9 @@
-"""Qidiruv uchun matnni normallashtirish.
-
-Asosiy vazifa: so'z bilan aytilgan sonlarni raqamga o'girish, shunda kotib
-"18:30" deb qidirsa, "soat o'n sakkiz o'ttizda" yoki "в восемнадцать тридцать"
-deb yozilgan jumla ham topiladi.
-
-Natija tokenlar ro'yxati; har bir token asl matndagi so'z indeksiga bog'langan
-(belgilash/highlight uchun).
-"""
 from __future__ import annotations
 
 import re
 
 APOS = str.maketrans({"ʻ": "'", "‘": "'", "’": "'", "`": "'", "ʼ": "'", "ё": "е"})
 
-# Kirill o'zbek → lotin (model ba'zan kirillda yozishi mumkin)
 CYR_UZ = {
     "ў": "o'", "қ": "q", "ғ": "g'", "ҳ": "h", "ш": "sh", "ч": "ch",
 }
@@ -27,7 +17,6 @@ UZ_TENS = {
     "oltmish": 60, "yetmish": 70, "sakson": 80, "to'qson": 90, "toqson": 90,
 }
 UZ_MULT = {"yuz": 100, "ming": 1000, "million": 1_000_000}
-# Sonlarga qo'shiladigan qo'shimchalar: o'ttizda, sakkizinchi, beshta, ikkinchi, o'ndan...
 UZ_SUFFIXES = sorted(
     ["inchi", "nchi", "ta", "tasi", "da", "dan", "ga", "ni", "ning", "lab", "ga", "gacha", "dagi", "yil", "nchisi"],
     key=len, reverse=True,
@@ -59,7 +48,6 @@ RU_CASE_SUFFIXES = ("и", "ью", "ьми")
 
 
 def _ru_lookup(word: str):
-    """Rus son so'zlari kelishikda o'zgaradi (восемнадцати, тридцатью, двух...)."""
     if word in RU_SPECIAL:
         return ("num", RU_SPECIAL[word])
     for table in (RU_NUM, RU_TENS, RU_HUNDREDS):
@@ -89,7 +77,6 @@ def _uz_lookup(word: str):
     hit = _uz_base(word)
     if hit:
         return hit
-    # o'ttizda, sakkizinchi, ikkinchi, beshta, o'ndan ...
     for suf in UZ_SUFFIXES:
         if word.endswith(suf) and len(word) > len(suf) + 1:
             hit = _uz_base(word[: -len(suf)])
@@ -117,7 +104,6 @@ def basic_norm(text: str) -> str:
 
 
 def tokenize(text: str) -> list[tuple[str, int]]:
-    """(token, so'z_indeksi) ro'yxati. So'z indeksi — bo'sh joy bo'yicha bo'lingan asl so'z tartibi."""
     out = []
     for idx, raw in enumerate(text.split()):
         for tok in WORD_RE.findall(basic_norm(raw)):
@@ -128,7 +114,6 @@ def tokenize(text: str) -> list[tuple[str, int]]:
 
 
 def normalize_tokens(text: str) -> list[tuple[str, int]]:
-    """Son so'zlarini raqamlarga yig'adi: "o'n sakkiz" → "18", "две тысячи двадцать" → "2020"."""
     toks = tokenize(text)
     out: list[tuple[str, int]] = []
     i = 0
@@ -136,12 +121,9 @@ def normalize_tokens(text: str) -> list[tuple[str, int]]:
         tok, idx = toks[i]
         hit = _lookup(tok)
         if not hit:
-            # "18:30", "18.30", "2024-yil" kabi raqamli tokenlar
             out.append((tok, idx))
             i += 1
             continue
-        # Xona qoidasi: keyingi son oldingisidan kichik xonada bo'lsagina qo'shiladi.
-        # o'n(10) + sakkiz(8) = 18;  18 dan keyin o'ttiz(30) — yangi son (soat:daqiqa).
         total, current, last, j = 0, 0, 10**9, i
         while j < len(toks):
             h = _lookup(toks[j][0])
@@ -153,7 +135,7 @@ def normalize_tokens(text: str) -> list[tuple[str, int]]:
                     break
                 current += val
                 last = 1 if (val < 10 or 11 <= val <= 19) else _place(val)
-            else:  # yuz, ming, million
+            else:
                 current = (current or 1) * val
                 if val >= 1000:
                     total += current
@@ -170,12 +152,9 @@ def search_tokens(text: str) -> list[str]:
 
 
 def query_tokens(query: str) -> list[str]:
-    """Qidiruv so'rovi: "18:30" → ["18", "30"], "o'n sakkiz o'ttiz" → ["18", "30"]."""
     return search_tokens(query)
 
 
-# Kirill → lotin (rus va o'zbek kirill). Qidiruvda ikkala yozuv bir xil ko'rinishga keltiriladi:
-# kotib "Семён" deb yozsa ham, matndagi "semyon" topiladi va aksincha.
 _TRANSLIT = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "j", "з": "z", "и": "i",
     "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t",
@@ -185,10 +164,9 @@ _TRANSLIT = {
 
 
 def fold(tok: str) -> str:
-    """Yozuv va imlo farqlarini yo'qotadi: kirill→lotin, apostrof yo'q, x/h, zh/j bir xil."""
     t = "".join(_TRANSLIT.get(ch, ch) for ch in tok)
     t = t.replace("'", "").replace("zh", "j").replace("x", "h")
-    t = t.replace("yo", "e")  # Семён / Семен / Semyon — bir xil
+    t = t.replace("yo", "e")
     return t
 
 
@@ -209,14 +187,12 @@ def _edit_distance_le(a: str, b: str, k: int) -> bool:
 
 
 def _word_match(a: str, b: str) -> bool:
-    """a — matndagi token, b — so'rovdagi token (ikkalasi fold qilingan)."""
     if a == b:
         return True
     if b.isdigit() or a.isdigit():
         return False
-    if len(b) >= 3 and a.startswith(b):  # qo'shimchalar: "guvohning" ⊃ "guvoh"
+    if len(b) >= 3 and a.startswith(b):
         return True
-    # STT ismlarni biroz buzishi mumkin (Rahimov → rahmov): 1–2 harf farqiga ruxsat
     if len(b) >= 5:
         k = 1 if len(b) < 8 else 2
         if _edit_distance_le(a, b, k) or (len(a) > len(b) and _edit_distance_le(a[: len(b)], b, k)):
@@ -229,16 +205,13 @@ def _split_numeric(text: str) -> str:
 
 
 def find_matches(text: str, query: str) -> list[tuple[int, int]]:
-    """Matndagi mos kelgan so'zlar oralig'i (birinchi_so'z_indeksi, oxirgi_so'z_indeksi)."""
     q = [fold(t) for t in query_tokens(query)]
     if not q:
         return []
-    norm = normalize_tokens(text)  # "18:30" bitta so'z ichida 18 va 30 ga bo'linadi — indekslar siljimaydi
+    norm = normalize_tokens(text)
     toks = [fold(t) for t, _ in norm]
     res: list[tuple[int, int]] = []
 
-    # 1) Raqamli so'rov ("18:30", "18 30", "1830", "o'n sakkiz o'ttiz"): raqamlarni ajratuvchisiz solishtiramiz,
-    #    chunki model vaqtni "18:30", "18 30" yoki "1830" deb yozishi mumkin.
     if all(t.isdigit() for t in q):
         target = "".join(q)
         for i in range(len(toks)):
@@ -254,7 +227,6 @@ def find_matches(text: str, query: str) -> list[tuple[int, int]]:
                     break
         return res
 
-    # 2) Oddiy so'zlar ketma-ketligi
     n = len(q)
     for i in range(len(toks) - n + 1):
         if all(_word_match(toks[i + k], q[k]) for k in range(n)):

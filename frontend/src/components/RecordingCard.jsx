@@ -3,11 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { AlertCircle, AudioLines, CalendarDays, Clock3, Hash, Loader2, MoreHorizontal, RotateCcw, Trash2, Users } from "lucide-react";
 import { useApp } from "../App.jsx";
 import { api, fmtDate, fmtDuration, fmtRelative } from "../api.js";
+import { translateStage, useI18n } from "../i18n.jsx";
 import { StatusChip } from "./ui.jsx";
 
 export default function RecordingCard({ rec, compact }) {
   const navigate = useNavigate();
   const { refresh, notify } = useApp();
+  const { lang, t } = useI18n();
   const [menu, setMenu] = useState(false);
   const menuRef = useRef();
 
@@ -16,10 +18,10 @@ export default function RecordingCard({ rec, compact }) {
   const remove = async (e) => {
     e.stopPropagation();
     setMenu(false);
-    if (!confirm(`«${rec.title}» yozuvi, uning matni va audiosi butunlay o'chirilsinmi?`)) return;
+    if (!confirm(t("card.confirmDelete", { title: rec.title }))) return;
     try {
       await api(`/api/recordings/${rec.id}/`, { method: "DELETE" });
-      notify("Yozuv o'chirildi");
+      notify(t("card.deleted"));
       refresh();
     } catch (err) {
       alert(err.message);
@@ -31,7 +33,7 @@ export default function RecordingCard({ rec, compact }) {
     setMenu(false);
     try {
       await api(`/api/recordings/${rec.id}/reprocess/`, { method: "POST", body: {} });
-      notify("Yozuv qayta navbatga qo'yildi");
+      notify(t("card.requeued"));
       refresh();
     } catch (err) {
       alert(err.message);
@@ -53,19 +55,19 @@ export default function RecordingCard({ rec, compact }) {
           )}
           {rec.hearing_date ? (
             <span>
-              <CalendarDays size={13} /> {fmtDate(rec.hearing_date)}
+              <CalendarDays size={13} /> {fmtDate(rec.hearing_date, lang)}
             </span>
           ) : (
-            <span>{fmtRelative(rec.created_at)}</span>
+            <span>{fmtRelative(rec.created_at, lang)}</span>
           )}
           {rec.duration > 0 && (
             <span>
-              <Clock3 size={13} /> {fmtDuration(rec.duration)}
+              <Clock3 size={13} /> {fmtDuration(rec.duration, lang)}
             </span>
           )}
           {!compact && rec.speaker_count > 0 && (
             <span>
-              <Users size={13} /> {rec.speaker_count} gapiruvchi
+              <Users size={13} /> {t("card.speakersCount", { n: rec.speaker_count })}
             </span>
           )}
         </div>
@@ -74,7 +76,7 @@ export default function RecordingCard({ rec, compact }) {
             <div className="bar thin">
               <i style={{ width: `${rec.progress}%` }} />
             </div>
-            <span className="xs muted nowrap">{rec.stage}</span>
+            <span className="xs muted nowrap">{translateStage(rec.stage, lang)}</span>
           </div>
         )}
         {rec.status === "done" && !compact && rec.utterance_count > 0 && (
@@ -83,7 +85,7 @@ export default function RecordingCard({ rec, compact }) {
               <i style={{ width: `${verifiedPct}%` }} />
             </div>
             <span className="xs muted nowrap">
-              Tekshirildi {rec.verified_count}/{rec.utterance_count}
+              {t("card.verifiedOf", { v: rec.verified_count, t: rec.utterance_count })}
             </span>
           </div>
         )}
@@ -95,7 +97,7 @@ export default function RecordingCard({ rec, compact }) {
           <div className="popover-wrap" ref={menuRef}>
             <button
               className="tool"
-              aria-label="Amallar"
+              aria-label={t("common.actions")}
               onClick={(e) => {
                 e.stopPropagation();
                 setMenu((v) => !v);
@@ -108,11 +110,11 @@ export default function RecordingCard({ rec, compact }) {
               <div className="popover menu" onClick={(e) => e.stopPropagation()}>
                 {rec.status === "error" && (
                   <button onClick={retry}>
-                    <RotateCcw size={16} /> Qayta ishlash
+                    <RotateCcw size={16} /> {t("common.reprocess")}
                   </button>
                 )}
                 <button onClick={remove} className="btn-danger" disabled={rec.status === "processing"}>
-                  <Trash2 size={16} /> O'chirish
+                  <Trash2 size={16} /> {t("common.delete")}
                 </button>
               </div>
             )}

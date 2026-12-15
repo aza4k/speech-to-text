@@ -11,7 +11,6 @@ def upload_path(instance, filename):
 
 
 class Recording(models.Model):
-    """Bitta sud majlisi audio yozuvi."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Navbatda"
@@ -27,7 +26,6 @@ class Recording(models.Model):
     uid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recordings")
 
-    # Bayonnoma rekvizitlari
     title = models.CharField("Nomi", max_length=255)
     case_number = models.CharField("Ish raqami", max_length=100, blank=True)
     court_name = models.CharField("Sud nomi", max_length=255, blank=True)
@@ -35,15 +33,13 @@ class Recording(models.Model):
     presiding_judge = models.CharField("Raislik qiluvchi", max_length=255, blank=True)
     secretary = models.CharField("Kotib", max_length=255, blank=True)
 
-    # Audio
     original_file = models.FileField(upload_to=upload_path)
     original_name = models.CharField(max_length=255, blank=True)
-    playback_file = models.CharField(max_length=500, blank=True)  # MEDIA_ROOT ga nisbatan yo'l
+    playback_file = models.CharField(max_length=500, blank=True)
     duration = models.FloatField(default=0)
 
-    # Qayta ishlash parametrlari va holati
     language = models.CharField(max_length=8, choices=Language.choices, default=Language.AUTO)
-    num_speakers = models.PositiveSmallIntegerField(null=True, blank=True)  # bilinsa — aniqroq ajratadi
+    num_speakers = models.PositiveSmallIntegerField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     stage = models.CharField(max_length=255, blank=True)
     progress = models.PositiveSmallIntegerField(default=0)
@@ -71,12 +67,11 @@ class Recording(models.Model):
 
 
 class VoiceProfile(models.Model):
-    """Kotib eslab qolgan tanish ovoz (masalan, raislik qiluvchi yoki kotibning o'zi)."""
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="voice_profiles")
     name = models.CharField(max_length=255)
     embedding = models.JSONField()
-    seconds = models.FloatField(default=0)  # izni hosil qilgan nutq davomiyligi
+    seconds = models.FloatField(default=0)
     source_recording = models.ForeignKey("Recording", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -86,10 +81,10 @@ class VoiceProfile(models.Model):
 
 class Speaker(models.Model):
     recording = models.ForeignKey(Recording, on_delete=models.CASCADE, related_name="speakers")
-    label = models.CharField(max_length=32)          # tizim bergan nom: "Gapiruvchi 1"
-    name = models.CharField(max_length=255, blank=True)  # kotib bergan nom: "Raislik qiluvchi", "Guvoh"
+    label = models.CharField(max_length=32)
+    name = models.CharField(max_length=255, blank=True)
     order = models.PositiveSmallIntegerField(default=0)
-    embedding = models.JSONField(null=True, blank=True)  # shu majlisdagi ovoz izi
+    embedding = models.JSONField(null=True, blank=True)
     voice_seconds = models.FloatField(default=0)
     matched_profile = models.ForeignKey(VoiceProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     match_score = models.FloatField(null=True, blank=True)
@@ -103,7 +98,6 @@ class Speaker(models.Model):
 
 
 class Utterance(models.Model):
-    """Bir gapiruvchining audiodagi vaqtga bog'langan bitta jumlasi."""
 
     recording = models.ForeignKey(Recording, on_delete=models.CASCADE, related_name="utterances")
     speaker = models.ForeignKey(Speaker, on_delete=models.SET_NULL, null=True, blank=True, related_name="utterances")
@@ -111,10 +105,10 @@ class Utterance(models.Model):
     start = models.FloatField()
     end = models.FloatField()
     text = models.TextField()
-    original_text = models.TextField()   # AI bergan asl matn (tahrir tarixini ko'rsatish uchun)
-    words = models.JSONField(default=list)  # [{"w": "so'z", "s": 1.2, "e": 1.5}, ...]
+    original_text = models.TextField()
+    words = models.JSONField(default=list)
     language = models.CharField(max_length=8, blank=True)
-    verified = models.BooleanField(default=False)  # kotib audio bilan tekshirdi
+    verified = models.BooleanField(default=False)
     edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -127,7 +121,6 @@ class Utterance(models.Model):
 
 
 class AuditEvent(models.Model):
-    """Bayonnoma loyihasidagi har bir o'zgarish: kim, qachon, nimani (oldin → keyin)."""
 
     class Action(models.TextChoices):
         UPLOAD = "upload", "Yozuv yuklandi"
@@ -157,11 +150,6 @@ class AuditEvent(models.Model):
 
 
 class LiveSession(models.Model):
-    """Jonli rejim: yozish paytida audio bo'laklab yuboriladi va matn darhol chiqib boradi.
-
-    Audio `MEDIA_ROOT/live/<uid>/audio.pcm` fayliga (16 kHz, mono, int16) qo'shib boriladi,
-    `run_live` jarayoni uni o'qib, sukunat bo'yicha jumlalarga ajratadi va matnga aylantiradi.
-    """
 
     class Status(models.TextChoices):
         ACTIVE = "active", "Yozilmoqda"
@@ -173,14 +161,14 @@ class LiveSession(models.Model):
     language = models.CharField(max_length=8, default="auto")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE, db_index=True)
     audio_bytes = models.BigIntegerField(default=0)
-    cursor = models.FloatField(default=0)           # shu soniyagacha audio yakuniy matnga aylantirilgan
-    segments = models.JSONField(default=list)       # [{"s": 0.0, "e": 2.1, "text": "...", "lang": "uz"}]
-    partial = models.TextField(blank=True)          # hali yakunlanmagan jumla (taxminiy)
+    cursor = models.FloatField(default=0)
+    segments = models.JSONField(default=list)
+    partial = models.TextField(blank=True)
     error = models.TextField(blank=True)
     recording = models.ForeignKey(Recording, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    audio_at = models.DateTimeField(null=True, blank=True)  # oxirgi audio bo'lagi kelgan vaqt
+    audio_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

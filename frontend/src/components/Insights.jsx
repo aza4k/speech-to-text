@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, CalendarDays, Clock3, Coins, Copy, FileClock, Hash, Scale, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, fmtRelative, fmtTime } from "../api.js";
+import { useI18n } from "../i18n.jsx";
 import { Sheet } from "./ui.jsx";
 
 const FACT_META = {
-  time: { label: "Vaqt", icon: Clock3 },
-  date: { label: "Sana", icon: CalendarDays },
-  money: { label: "Summa", icon: Coins },
-  article: { label: "Modda", icon: Scale },
+  time: { labelKey: "facts.time", icon: Clock3 },
+  date: { labelKey: "facts.date", icon: CalendarDays },
+  money: { labelKey: "facts.money", icon: Coins },
+  article: { labelKey: "facts.article", icon: Scale },
 };
 
-/** Majlisda tilga olingan vaqt, sana, summa va moddalar — har biri audiodagi joyi bilan */
 export function FactsCard({ recId, version, onSeek }) {
+  const { t } = useI18n();
   const [facts, setFacts] = useState(null);
   const [type, setType] = useState("all");
 
@@ -29,23 +30,23 @@ export function FactsCard({ recId, version, onSeek }) {
   return (
     <section className="card card-pad">
       <div className="card-title">
-        <Scale size={17} /> Muhim faktlar
+        <Scale size={17} /> {t("facts.title")}
         {facts?.length > 0 && <span className="chip" style={{ marginLeft: "auto" }}>{facts.length}</span>}
       </div>
       {facts === null ? (
         <span className="spinner" />
       ) : facts.length === 0 ? (
-        <p className="muted small">Majlisda vaqt, sana, summa yoki qonun moddasi tilga olinmagan.</p>
+        <p className="muted small">{t("facts.empty")}</p>
       ) : (
         <>
           <div className="fact-filter">
             <button className={type === "all" ? "on" : ""} onClick={() => setType("all")}>
-              Barchasi
+              {t("common.all")}
             </button>
             {Object.entries(FACT_META).map(([k, m]) =>
               counts[k] ? (
                 <button key={k} className={type === k ? "on" : ""} onClick={() => setType(k)}>
-                  {m.label} {counts[k]}
+                  {t(m.labelKey)} {counts[k]}
                 </button>
               ) : null
             )}
@@ -73,9 +74,9 @@ export function FactsCard({ recId, version, onSeek }) {
   );
 }
 
-/** Audio yaxlitligi: yuklangandagi SHA-256 izi bilan joriy faylni solishtirish */
 export function IntegrityCard({ rec, onChecked }) {
-  const [state, setState] = useState(null); // null | "busy" | {ok, current, checked_at}
+  const { t } = useI18n();
+  const [state, setState] = useState(null);
   const [copied, setCopied] = useState(false);
   const hash = state?.stored || rec.sha256;
 
@@ -95,18 +96,17 @@ export function IntegrityCard({ rec, onChecked }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* clipboard ruxsati yo'q */
     }
   };
 
   return (
     <section className="card card-pad">
       <div className="card-title">
-        <ShieldCheck size={17} /> Audio yaxlitligi
+        <ShieldCheck size={17} /> {t("integrity.title")}
       </div>
-      <p className="muted small">Yuklangan paytdagi raqamli iz. Fayl keyin o'zgartirilsa, tekshiruv buni darhol ko'rsatadi.</p>
+      <p className="muted small">{t("integrity.desc")}</p>
       {hash ? (
-        <button className="hash" onClick={copy} title="Nusxa olish">
+        <button className="hash" onClick={copy} title={t("integrity.copy")}>
           <Hash size={14} />
           <code>
             {hash.slice(0, 16)}…{hash.slice(-8)}
@@ -114,28 +114,24 @@ export function IntegrityCard({ rec, onChecked }) {
           {copied ? <BadgeCheck size={15} color="var(--ok)" /> : <Copy size={14} />}
         </button>
       ) : (
-        <p className="muted xs" style={{ marginTop: 10 }}>Iz hali hisoblanmagan — birinchi tekshiruvda yoziladi.</p>
+        <p className="muted xs" style={{ marginTop: 10 }}>{t("integrity.emptyHash")}</p>
       )}
       {state && state !== "busy" && (
         <div className={`integrity ${state.ok ? "ok" : "bad"}`}>
           {state.ok ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />}
           <span>
-            {state.error
-              ? state.error
-              : state.ok
-                ? "Fayl o'zgartirilmagan — asl yozuv bilan bir xil"
-                : "Diqqat: fayl yuklangandan keyin o'zgartirilgan!"}
+            {state.error ? state.error : state.ok ? t("integrity.ok") : t("integrity.bad")}
           </span>
         </div>
       )}
       <button className="btn btn-light btn-sm btn-block" style={{ marginTop: 12 }} onClick={check} disabled={state === "busy"}>
-        {state === "busy" ? "Tekshirilmoqda…" : "Yaxlitlikni tekshirish"}
+        {state === "busy" ? t("integrity.checking") : t("integrity.checkBtn")}
       </button>
     </section>
   );
 }
 
-function describe(ev) {
+function describe(ev, t) {
   const b = ev.before || {};
   const a = ev.after || {};
   switch (ev.action) {
@@ -151,43 +147,48 @@ function describe(ev) {
     case "export":
       return { note: (a.format || "").toUpperCase() };
     case "integrity":
-      return { note: a.ok ? "o'zgarmagan" : "O'ZGARGAN" };
+      return { note: a.ok ? t("history.integrityOk") : t("history.integrityBad") };
     case "processed":
-      return { note: `${a.utterances} jumla, ${a.speakers} ishtirokchi${a.recognized && Object.keys(a.recognized).length ? ` · tanildi: ${Object.values(a.recognized).join(", ")}` : ""}` };
+      return {
+        note:
+          t("history.processed", { u: a.utterances, s: a.speakers }) +
+          (a.recognized && Object.keys(a.recognized).length ? t("history.recognized", { names: Object.values(a.recognized).join(", ") }) : ""),
+      };
     case "upload":
       return { note: a.file };
     case "voice_enroll":
-      return { note: `${a.name} · ${Math.round(a.seconds)} s nutq` };
+      return { note: t("history.voiceSec", { name: a.name, sec: Math.round(a.seconds) }) };
     default:
       return {};
   }
 }
 
-/** O'zgarishlar tarixi (audit jurnali) */
 export function HistorySheet({ recId, utterance, onClose }) {
+  const { lang, t } = useI18n();
   const [items, setItems] = useState(null);
   useEffect(() => {
     api(`/api/recordings/${recId}/history/${utterance ? `?utterance=${utterance}` : ""}`).then(setItems, () => setItems([]));
   }, [recId, utterance]);
   return (
-    <Sheet title={utterance ? "Jumla tarixi" : "O'zgarishlar tarixi"} icon={<FileClock size={20} color="var(--green-600)" />} onClose={onClose} wide>
+    <Sheet title={utterance ? t("history.uttTitle") : t("history.allTitle")} icon={<FileClock size={20} color="var(--green-600)" />} onClose={onClose} wide>
       <p className="muted small" style={{ marginTop: -8, marginBottom: 14 }}>
-        Har bir o'zgarish kim tomonidan va qachon kiritilgani saqlanadi. Yozuvlarni o'chirib yoki tahrirlab bo'lmaydi.
+        {t("history.desc")}
       </p>
       {items === null ? (
         <span className="spinner" />
       ) : items.length === 0 ? (
-        <p className="muted">Hozircha o'zgarish yo'q.</p>
+        <p className="muted">{t("history.empty")}</p>
       ) : (
         <ol className="timeline">
           {items.map((ev) => {
-            const d = describe(ev);
+            const d = describe(ev, t);
+            const actionLabel = t(`audit.${ev.action}`) !== `audit.${ev.action}` ? t(`audit.${ev.action}`) : ev.action_label;
             return (
               <li key={ev.id}>
                 <div className="tl-head">
-                  <b>{ev.action_label}</b>
+                  <b>{actionLabel}</b>
                   <span className="muted xs">
-                    {ev.user_name} · {fmtRelative(ev.created_at)} · {new Date(ev.created_at).toLocaleString("uz-UZ")}
+                    {ev.user_name} · {fmtRelative(ev.created_at, lang)} · {new Date(ev.created_at).toLocaleString(lang === "ru" ? "ru-RU" : lang === "en" ? "en-US" : "uz-UZ")}
                   </span>
                 </div>
                 {d.note && <div className="small" style={{ color: "var(--ink-2)", marginTop: 4 }}>{d.note}</div>}

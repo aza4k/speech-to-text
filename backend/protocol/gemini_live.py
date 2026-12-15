@@ -1,9 +1,3 @@
-"""Gemini Live API (`gemini-3.5-transcribe-live`) orqali jonli rejim.
-
-Brauzerdan kelayotgan 16 kHz PCM bo'laklari `LiveSession.pcm_path` dan o'qilib,
-Gemini WebSocket sessiyasiga 100 ms (3200 bayt) bo'laklarda uzatiladi.
-`interim_input_transcription` -> `sess.partial`, `input_transcription` -> `sess.segments`.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -21,8 +15,8 @@ from .models import LiveSession
 
 log = logging.getLogger("protocol.live")
 SR = stt.SR
-CHUNK_BYTES = 3200          # 100 ms @ 16 kHz, 16-bit mono PCM
-IDLE_WS_CLOSE = 90.0        # Gemini 120 s da uzadi — oldinroq toza yopamiz
+CHUNK_BYTES = 3200
+IDLE_WS_CLOSE = 90.0
 IDLE_FINISH = timedelta(minutes=10)
 DRAIN_SECONDS = 3.5
 
@@ -71,7 +65,6 @@ def apply_transcription_event(
     seg_start: float | None = None,
     seg_end: float | None = None,
 ) -> bool:
-    """Qoralama yoki yakuniy matnni sessiya obyektiga qo'llaydi (saqlamaydi)."""
     _, eff_lang = _effective_live_lang(sess.language)
     forced = eff_lang if eff_lang in stt.LANGS else None
     changed = False
@@ -227,7 +220,6 @@ async def _drive_session(client, model: str, sess_id: int, vocab_terms: list[str
 
                         if sess.status == LiveSession.Status.FINISHING:
                             if not sent_end:
-                                # Oxirgi bo'lak yakunlanishi uchun 0.5 s sukunat + audio_stream_end
                                 await ws.send_realtime_input(
                                     audio=types.Blob(data=b"\x00" * (SR), mime_type="audio/pcm;rate=16000"),
                                 )
@@ -247,7 +239,6 @@ async def _drive_session(client, model: str, sess_id: int, vocab_terms: list[str
                     with contextlib.suppress(asyncio.CancelledError):
                         await recv_task
 
-            # Agar FINISHING bo'lsa, sessiyani DONE holatiga o'tkazamiz (qolgan partial bo'lsa saqlaymiz)
             sess = await asyncio.to_thread(_fetch_session, sess_id)
             if sess and sess.status == LiveSession.Status.FINISHING:
                 avail = int(sess.audio_bytes) - (int(sess.audio_bytes) % 2)
@@ -265,7 +256,7 @@ async def _drive_session(client, model: str, sess_id: int, vocab_terms: list[str
                         status=LiveSession.Status.DONE,
                     )
                     return
-        except Exception as exc:  # noqa: BLE001 — bir sessiya xatosi boshqalarini to'xtatmasin
+        except Exception as exc:
             log.exception("Gemini Live sessiya #%s xato", sess_id)
             sess = await asyncio.to_thread(_fetch_session, sess_id)
             if sess and sess.status == LiveSession.Status.FINISHING:

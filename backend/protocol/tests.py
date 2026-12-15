@@ -13,7 +13,7 @@ class NumberNormalizationTests(SimpleTestCase):
         self.assertEqual(search_tokens("ikki ming yigirma beshinchi yil"), ["2025", "yil"])
         self.assertEqual(search_tokens("bir yuz yigirma uch"), ["123"])
         self.assertEqual(search_tokens("восьми часов"), ["8", "часов"])
-        self.assertEqual(search_tokens("семья"), ["семья"])  # "семь" emas
+        self.assertEqual(search_tokens("семья"), ["семья"])
 
 
 class SearchTests(SimpleTestCase):
@@ -146,7 +146,7 @@ class ApiTests(TestCase):
         r = self.client.post("/api/auth/password/", {"old_password": "Parol-12345", "new_password": "Yangi-parol-2026"},
                              content_type="application/json")
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(self.client.get("/api/auth/me/").status_code, 200)  # sessiya saqlanadi
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 200)
 
     def test_list_has_counts(self):
         item = self.client.get("/api/recordings/").json()[0]
@@ -221,16 +221,14 @@ class AuditVoiceTests(TestCase):
         VoiceProfile.objects.create(owner=self.user, name="Kotib", embedding=[0.0, 1.0, 0.0])
         voices = {0: ([0.98, 0.2, 0.0], 30), 1: ([0.95, 0.31, 0.0], 25), 2: ([0.0, 0.0, 1.0], 25)}
         m = match_voices(self.rec, voices)
-        self.assertEqual(m[0][0].name, "Raislik qiluvchi")  # eng mosi oladi
-        self.assertNotIn(1, m)                               # bitta profil — bitta kishi
-        self.assertNotIn(2, m)                               # o'xshamagan ovoz nomlanmaydi
+        self.assertEqual(m[0][0].name, "Raislik qiluvchi")
+        self.assertNotIn(1, m)
+        self.assertNotIn(2, m)
 
     def test_remember_requires_name(self):
         r = self.client.post(f"/api/speakers/{self.spk.pk}/remember/", {}, content_type="application/json")
         self.assertEqual(r.status_code, 400)
 
-
-# ------------------------------------------------------------------ til aniqlash va marshrutlash
 
 class _W:
     def __init__(self, word, start, end, probability):
@@ -243,7 +241,6 @@ class _Seg:
 
 
 class FakeModel:
-    """Whisper o'rnini bosuvchi: til ehtimoli va har bir til uchun tayyor natija."""
 
     def __init__(self, probs, outputs):
         self.probs, self.outputs, self.calls = probs, outputs, []
@@ -273,18 +270,17 @@ class LanguageRoutingTests(SimpleTestCase):
         self.assertLess(script_fit("Меня зовут Семён, я свидетель", "uz"), 0.2)
         self.assertEqual(script_fit("Men o'sha kuni uyda edim", "uz"), 1.0)
         self.assertLess(script_fit("Men o'sha kuni uyda edim", "ru"), 0.1)
-        self.assertGreater(script_fit("Мен ўша куни уйда эдим", "uz"), 0.7)   # o'zbek kirill
+        self.assertGreater(script_fit("Мен ўша куни уйда эдим", "uz"), 0.7)
         self.assertLess(script_fit("Мен ўша куни уйда эдим", "ru"), 0.7)
 
     def test_russian_goes_to_russian_model(self):
-        """'зовут' → 'зовод' muammosi: ruscha nutq o'zbek modeliga emas, ko'p tilli modelga borishi kerak."""
         from .stt import LangContext, transcribe_clip
         uz = FakeModel({"uz": 0.6, "ru": 0.4}, {"uz": ("Меня зовод Семён", 0.55), "ru": ("Меня зовод Семён", 0.5)})
         ru = FakeModel({"uz": 0.05, "ru": 0.95}, {"ru": ("Меня зовут Семён", 0.93), "uz": ("Menya zovut semyon", 0.3)})
         res = transcribe_clip(_engine(lid=ru, uz=uz, ru=ru), CLIP, LangContext())
         self.assertEqual(res.lang, "ru")
         self.assertEqual(res.text, "Меня зовут Семён")
-        self.assertEqual(uz.calls, [])   # o'zbek modeli umuman ishlatilmadi
+        self.assertEqual(uz.calls, [])
 
     def test_ambiguous_decodes_both_and_picks_best(self):
         from .stt import LangContext, transcribe_clip
@@ -295,7 +291,6 @@ class LanguageRoutingTests(SimpleTestCase):
         self.assertEqual(res.tried, ("ru", "uz"))
 
     def test_script_mismatch_triggers_second_try(self):
-        """LID ishonchli 'uz' desa ham, o'zbek modeli kirillcha ruscha matn chiqarsa — rus tili sinab ko'riladi."""
         from .stt import LangContext, transcribe_clip
         uz = FakeModel({"uz": 0.97, "ru": 0.03}, {"uz": ("Я был дома в восемь часов", 0.6)})
         ru = FakeModel({"uz": 0.9, "ru": 0.1}, {"ru": ("Я был дома в восемь часов", 0.92)})
@@ -325,7 +320,6 @@ class LanguageRoutingTests(SimpleTestCase):
         self.assertIn("подсудимый", hot["ru"])
         uz = FakeModel({"uz": 0.99, "ru": 0.01}, {"uz": ("Raximov keldi", 0.95)})
         transcribe_clip(_engine(uz=uz, hot=hot), CLIP, LangContext())
-        # O'zbekchaga fine-tune qilingan model hotwords bilan bo'sh natija beradi — unga berilmaydi
         self.assertIsNone(uz.calls[0][1])
 
 
@@ -333,10 +327,10 @@ class LiveSegmentationTests(SimpleTestCase):
     def test_plan_cut(self):
         from .live import SR, plan_cut
         self.assertIsNone(plan_cut([], SR * 3))
-        self.assertIsNone(plan_cut([(0, int(2.8 * SR))], 3 * SR))              # gap tugamagan
-        self.assertEqual(plan_cut([(0, 2 * SR)], 3 * SR), 2 * SR + int(0.15 * SR))  # 1 s sukunat
+        self.assertIsNone(plan_cut([(0, int(2.8 * SR))], 3 * SR))
+        self.assertEqual(plan_cut([(0, 2 * SR)], 3 * SR), 2 * SR + int(0.15 * SR))
         spans = [(0, 5 * SR), (int(5.5 * SR), 12 * SR), (int(13.2 * SR), 19 * SR)]
-        cut = plan_cut(spans, 19 * SR + 100)                                    # uzun — eng katta pauzadan
+        cut = plan_cut(spans, 19 * SR + 100)
         self.assertEqual(cut, (12 * SR + int(13.2 * SR)) // 2)
         self.assertEqual(plan_cut([(0, SR)], int(1.2 * SR), final=True), int(1.2 * SR))
 
@@ -361,9 +355,9 @@ class LiveApiTests(TestCase):
         s = self.client.post("/api/live/", {"language": "auto"}, content_type="application/json").json()
         sid = s["id"]
         self.assertEqual(self._post_audio(sid, b"\x01\x00" * 100, 0).json()["size"], 200)
-        self.assertEqual(self._post_audio(sid, b"\x01\x00" * 100, 0).json()["size"], 200)  # takror — e'tiborsiz
+        self.assertEqual(self._post_audio(sid, b"\x01\x00" * 100, 0).json()["size"], 200)
         r = self._post_audio(sid, b"\x01\x00" * 10, 500)
-        self.assertEqual((r.status_code, r.json()["size"]), (409, 200))          # tartib buzildi
+        self.assertEqual((r.status_code, r.json()["size"]), (409, 200))
         self.assertEqual(self._post_audio(sid, b"\x02\x00" * 50, 200).json()["size"], 300)
         from .models import LiveSession
         sess = LiveSession.objects.get(pk=sid)
@@ -380,7 +374,6 @@ class LiveApiTests(TestCase):
 
 
 class LiveProcessorTests(TestCase):
-    """Jonli qayta ishlash: VAD soxtalashtiriladi, model — FakeModel."""
 
     def setUp(self):
         import tempfile
@@ -410,12 +403,12 @@ class LiveProcessorTests(TestCase):
         proc = live.LiveProcessor(_engine(uz=m))
         self._append(2.0)
         with mock.patch.object(live, "speech_spans", return_value=[(0, int(1.9 * 16000))]):
-            self.assertTrue(proc.step(self.sess))                 # sukunat hali yo'q → qoralama
+            self.assertTrue(proc.step(self.sess))
         self.assertEqual(self.sess.partial, "Sud majlisi ochiq")
         self.assertEqual(self.sess.segments, [])
         self._append(1.0)
         with mock.patch.object(live, "speech_spans", return_value=[(0, int(1.9 * 16000))]):
-            self.assertTrue(proc.step(self.sess))                 # 1.1 s sukunat → yakuniy jumla
+            self.assertTrue(proc.step(self.sess))
         self.assertEqual([s["text"] for s in self.sess.segments], ["Sud majlisi ochiq"])
         self.assertEqual(self.sess.partial, "")
         self.assertAlmostEqual(self.sess.cursor, 2.05, places=2)
@@ -434,7 +427,6 @@ class LiveProcessorTests(TestCase):
 
 
 class HotwordsRoutingTests(SimpleTestCase):
-    """O'zbek modeli hotwords bilan bo'sh natija berardi — hotwords unga berilmasligi kerak."""
 
     def test_uz_model_gets_no_hotwords_and_empty_result_is_retried(self):
         from types import SimpleNamespace
@@ -458,14 +450,13 @@ class HotwordsRoutingTests(SimpleTestCase):
         eng = stt.Engine(uz_model=uz, ru_model=ru, hotwords={"uz": "Karimov", "ru": "Karimov"})
         clip = np.zeros(16000, np.float32)
         self.assertEqual([w.w for w in stt.decode(eng, clip, "uz")], [" salom"])
-        self.assertEqual(calls[-1], (uz, None))           # o'zbek modeliga hotwords berilmadi
+        self.assertEqual(calls[-1], (uz, None))
         calls.clear()
         self.assertEqual([w.w for w in stt.decode(eng, clip, "ru")], [" salom"])
-        self.assertEqual([c[1] for c in calls], ["Karimov", None])  # bo'sh natijadan keyin hotwordsiz qayta
+        self.assertEqual([c[1] for c in calls], ["Karimov", None])
 
 
 class LiveAudioCsrfTests(TestCase):
-    """Haqiqiy brauzerdagi kabi CSRF tekshiruvi yoqilgan holda: octet-stream bo'lagi 415 bermasligi kerak."""
 
     def test_audio_chunk_with_csrf(self):
         import tempfile
@@ -484,7 +475,7 @@ class LiveAudioCsrfTests(TestCase):
             self.assertEqual(r.status_code, 200, r.content)
             self.assertEqual(r.json()["size"], 3200)
             r = c.post(f"/api/live/{sid}/audio/?offset=0", b"\x00\x01" * 1600,
-                       content_type="application/octet-stream")  # tokensiz — rad etiladi
+                       content_type="application/octet-stream")
             self.assertEqual(r.status_code, 403)
 
 
@@ -547,7 +538,7 @@ class GeminiSttTests(SimpleTestCase):
              "gemini_mode": "verbatim", "gemini_lang": "uz"},
             lambda *a: None,
         )
-        self.assertEqual(len(calls), 1)  # butun audio 1 ta so'rovda
+        self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["generation_config"]["transcription_config"]["language_codes"], ["uz-UZ"])
         self.assertEqual([(w.w.strip(), w.speaker) for w in wlist], [("Salom", 0), ("dunyo", 0), ("Yaxshi", 1)])
         self.assertEqual(langs, [(0.4, 1.8, "uz"), (3.0, 4.0, "uz")])
@@ -567,12 +558,10 @@ class GeminiSttTests(SimpleTestCase):
         self.assertEqual(gemini_stt.sanitize_text("Salom আরকি? Tayyor?ha.", uz_only=True), "Salom Tayyor? Ha.")
         self.assertEqual(gemini_stt.sanitize_text("Салом дунё", uz_only=True), "Salom dunyo")
 
-        # Windowing: <= 24m -> 1 oyna; > 24m -> gapiruvchi chegarasidan bo'linadi
         self.assertEqual(gemini_stt.plan_windows([(0, 10, 0)], 120.0), [(0.0, 120.0)])
         wins = gemini_stt.plan_windows([(0, 1000, 0), (1000, 2000, 1)], 2000.0, max_window=1440.0)
         self.assertEqual(wins, [(0.0, 1000.0), (1000.0, 2000.0)])
 
-        # Stage 2 refine_utterances + fallback
         utts = [
             pipeline.Utt(speaker=0, start=0.0, end=2.0, words=[pipeline.Word(" Xosh", 0.1, 0.5, 0), pipeline.Word(" asman", 0.6, 1.5, 0)], language="uz"),
         ]
@@ -594,7 +583,6 @@ class GeminiSttTests(SimpleTestCase):
         self.assertGreaterEqual(utts[0].words[0].s, 0.0)
         self.assertLessEqual(utts[0].words[-1].e, 2.01)
 
-        # Fallback when refine raises
         bad_client = SimpleNamespace(interactions=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))))
         gemini_stt.refine_utterances(
             np.zeros(16000 * 2, np.float32),
@@ -618,7 +606,6 @@ class GeminiSttTests(SimpleTestCase):
             self.assertEqual(mime, "audio/mp3")
             self.assertEqual(base64.b64decode(b64), b"ID3-FAKE-MP3")
 
-        # group_utterances fallback language when word falls outside +/-0.5s
         utts = pipeline.group_utterances(
             [pipeline.Word(" A", 10.0, 10.2, speaker=0)],
             [(1.0, 2.0, "uz")],
@@ -626,10 +613,9 @@ class GeminiSttTests(SimpleTestCase):
         )
         self.assertEqual(utts[0].language, "uz")
 
-        # merge_similar_speakers: 0 & 2 similar (sim=1.0), 1 distinct (orth), 3 ghost (<1.8s) similar to 1
         vec_a = [1.0, 0.0, 0.0]
         vec_b = [0.0, 1.0, 0.0]
-        vec_b_ghost = [0.2, 0.98, 0.0]  # sim to vec_b ~ 0.98 >= 0.40
+        vec_b_ghost = [0.2, 0.98, 0.0]
 
         def fake_embed(spans):
             total = sum(e - s for s, e in spans)
@@ -641,16 +627,15 @@ class GeminiSttTests(SimpleTestCase):
             return vec_b
 
         turns = [
-            (0.0, 6.0, 0),    # A (6s)
-            (20.0, 25.0, 1),  # B (5s)
-            (10.0, 13.0, 2),  # A split (3s) -> merges into 0
-            (30.0, 31.2, 3),  # B ghost (1.2s) -> merges into 1
+            (0.0, 6.0, 0),
+            (20.0, 25.0, 1),
+            (10.0, 13.0, 2),
+            (30.0, 31.2, 3),
         ]
         audio40 = np.zeros(16000 * 40, np.float32)
         merged = pipeline.merge_similar_speakers(turns, audio40, {"emb_model": "x", "embed_fn": fake_embed})
         self.assertEqual([t[2] for t in merged], [0, 1, 0, 1])
 
-        # Explicit num_speakers disables auto-merge
         untouched = pipeline.merge_similar_speakers(turns, audio40, {"emb_model": "x", "num_speakers": 4, "embed_fn": fake_embed})
         self.assertEqual([t[2] for t in untouched], [0, 1, 2, 3])
 
@@ -664,18 +649,16 @@ class GeminiSttTests(SimpleTestCase):
         self.assertEqual(gemini_stt.parse_speaker_id("spk_2"), 2)
         self.assertIsNone(gemini_stt.parse_speaker_id(None))
 
-        # smooth_speaker_glitches: 1-word tight island smoothed; pause-separated short reply kept
         gwords = [
             gemini_stt.GWord(" Sud", 0.0, 0.5, 1.0, 0),
-            gemini_stt.GWord(" majlisi", 0.55, 0.75, 1.0, 1),  # glitch: dur=0.20 < 0.35, gaps 0.05 & 0.05
+            gemini_stt.GWord(" majlisi", 0.55, 0.75, 1.0, 1),
             gemini_stt.GWord(" ochiq.", 0.80, 1.3, 1.0, 0),
-            gemini_stt.GWord(" Yo'q.", 2.50, 2.75, 1.0, 1),    # pause gap=1.20 >= 0.15 -> kept!
+            gemini_stt.GWord(" Yo'q.", 2.50, 2.75, 1.0, 1),
             gemini_stt.GWord(" Marhamat.", 3.50, 4.1, 1.0, 0),
         ]
         gemini_stt.smooth_speaker_glitches(gwords)
         self.assertEqual([w.speaker for w in gwords], [0, 0, 0, 1, 0])
 
-        # transcribe_with_diarization returns speaker-tagged Words directly
         resp = SimpleNamespace(
             output_text="Marhamat bering. Hurmatli sud.",
             steps=[SimpleNamespace(content=[SimpleNamespace(annotations=[
@@ -704,7 +687,6 @@ class GeminiSttTests(SimpleTestCase):
                          [("Marhamat", 0), ("bering.", 0), ("Hurmatli", 1), ("sud.", 1)])
         self.assertEqual(main_lang, "uz")
 
-        # plan_refine_batches splits >360s and passes opening context + relative timestamps
         u0 = pipeline.Utt(0, 10.0, 15.0, [pipeline.Word(" Ashurov", 10.0, 12.0, 0), pipeline.Word(" Azamat", 12.0, 15.0, 0)], "uz")
         u1 = pipeline.Utt(0, 400.0, 410.0, [pipeline.Word(" A.", 400.0, 402.0, 0), pipeline.Word(" Murodova", 402.0, 410.0, 0)], "uz")
         batches = gemini_stt.plan_refine_batches([u0, u1], max_seconds=360.0, max_utts=45)
@@ -726,8 +708,8 @@ class GeminiSttTests(SimpleTestCase):
             lambda *a: None,
         )
         self.assertEqual(len(refine_prompts), 2)
-        self.assertIn("Ashurov Azamat", refine_prompts[1])  # opening context injected into batch 2
-        self.assertIn('"start": 1.0', refine_prompts[1])     # relative timestamp (400 - 399 = 1.0)
+        self.assertIn("Ashurov Azamat", refine_prompts[1])
+        self.assertIn('"start": 1.0', refine_prompts[1])
         self.assertEqual(u1.text, "Ashurov Azamat")
 
 
@@ -822,7 +804,6 @@ class BenchmarkMetricsTests(TestCase):
         self.assertIsNone(bm["realtime_x"])
         self.assertEqual(bm["time_saved_seconds"], 0.0)
 
-        # So'zlar ko'p bo'lganda inson vaqti 80 so'z/daq bo'yicha hisoblanadi; kam bo'lsa audio uzunligiga tenglashadi
         self.assertEqual(metrics.estimate_human_seconds(600.0, 1200, wpm=80), 900.0)
         self.assertEqual(metrics.estimate_human_seconds(120.0, 40, wpm=80), 120.0)
 
@@ -853,7 +834,6 @@ class BenchmarkMetricsTests(TestCase):
             original_text=dense_text,
         )
 
-        # /api/stats/ eski maydonlarni saqlagan holda yangi 80 so'z/daq benchmark qaytaradi
         st = self.client.get("/api/stats/").json()
         self.assertEqual(st["week"]["recordings"], 1)
         self.assertEqual(st["week"]["minutes"], 10)
@@ -869,16 +849,13 @@ class BenchmarkMetricsTests(TestCase):
         self.assertEqual(len(st["recordings"]), 1)
         self.assertEqual(st["recordings"][0]["stage_timings"]["transcribe_diarize"], 40.0)
 
-        # /api/recordings/ ro'yxati ham bir xil 15.0x qiymatni beradi
         listed = self.client.get("/api/recordings/").json()
         self.assertEqual(listed[0]["human_speedup_x"], 15.0)
 
-        # /api/recordings/{id}/
         detail = self.client.get(f"/api/recordings/{rec.pk}/").json()
         self.assertEqual(detail["stats"]["words"], 1200)
         self.assertEqual(detail["stats"]["benchmark"]["human_speedup_x"], 15.0)
 
-        # Jarayondagi yozuv statusida elapsed_seconds chiqadi
         live_rec = Recording.objects.create(
             owner=self.user,
             title="Jonli ishlanmoqda",
@@ -891,7 +868,6 @@ class BenchmarkMetricsTests(TestCase):
         live_st = self.client.get(f"/api/recordings/{live_rec.pk}/status/").json()
         self.assertGreaterEqual(live_st["elapsed_seconds"], 14.0)
 
-        # Django Admin ustunlari va xulosasi
         adm = RecordingAdmin(Recording, AdminSite())
         qs_rec = adm.get_queryset(None).get(pk=rec.pk)
         self.assertEqual(adm.audio_duration_col(qs_rec), "10 daq")
@@ -900,7 +876,7 @@ class BenchmarkMetricsTests(TestCase):
         self.assertIn("14 daq", adm.time_saved_col(qs_rec))
         summary = adm.benchmark_summary(qs_rec)
         self.assertIn("Odamdan tezlik: 15.0× tezroq", summary)
-        self.assertIn("Kotib bahosi (80 so'z/daq)", summary)
+        self.assertIn("Kotib bahosi, 80 so'z/daq", summary)
         self.assertIn("Nutq va gapiruvchilar", summary)
         self.assertNotIn("AI", summary)
         self.assertNotIn("Gemini", summary)
@@ -956,7 +932,6 @@ class ExportProtocolTests(TestCase):
         self.assertEqual(res.status_code, 200)
         doc = Document(io.BytesIO(res.content))
 
-        # A4 va sud hoshiyalari (chap 3 sm, o'ng 1.5 sm)
         sec = doc.sections[0]
         self.assertAlmostEqual(sec.page_width.cm, 21.0, places=1)
         self.assertAlmostEqual(sec.page_height.cm, 29.7, places=1)
@@ -964,13 +939,11 @@ class ExportProtocolTests(TestCase):
         self.assertAlmostEqual(sec.right_margin.cm, 1.5, places=1)
         self.assertTrue(sec.different_first_page_header_footer)
 
-        # Normal uslub: Times New Roman 14 pt, 1.5 qator oralig'i
         normal = doc.styles["Normal"]
         self.assertEqual(normal.font.name, "Times New Roman")
         self.assertEqual(normal.font.size.pt, 14)
         self.assertEqual(normal.paragraph_format.line_spacing, 1.5)
 
-        # python-docx izlari yo'q
         self.assertEqual(doc.core_properties.author, "Omonov S.")
         self.assertEqual(doc.core_properties.comments, "")
 
@@ -987,24 +960,20 @@ class ExportProtocolTests(TestCase):
         self.assertIn("Raislik etuvchi sudya", full_text)
         self.assertIn("Sud majlisi kotibi", full_text)
 
-        # Gapiruvchi sarlavhasi qalin va tagiga chizilgan, nutq esa 14 pt
         spk_p = next(p for p in doc.paragraphs if p.text == "Raislik qiluvchi:")
         self.assertTrue(spk_p.runs[0].bold)
         self.assertTrue(spk_p.runs[0].underline)
         self.assertEqual(spk_p.runs[0].font.size.pt, 14)
 
-        # Uzun nutq bir nechta ravon xatboshiga bo'lingan
         speech_paras = [p for p in doc.paragraphs if "dalil va hujjatlar" in p.text]
         self.assertGreaterEqual(len(speech_paras), 2)
 
-        # Hech qanday vaqt belgisi, AI izi yoki ortiqcha metadata yo'q
         for forbidden in (
             "[00:", "tekshirilmagan", "MUHIM MA'LUMOTLAR", "SHA-256",
             "Tayyorlangan vaqt", "LOYIHA", "dasturiy", "AI", "Gemini", "python-docx",
         ):
             self.assertNotIn(forbidden, full_text)
 
-        # TXT eksport ham toza
         txt_res = self.client.get(f"/api/recordings/{rec.pk}/export/", {"type": "txt"})
         txt = txt_res.content.decode("utf-8")
         self.assertIn("SUD MAJLISI BAYONNOMASI", txt)
@@ -1128,16 +1097,14 @@ class OpeningAndSpeakerBoundaryTests(TestCase):
             got = gemini_stt.detect_audio_language(np.ones(16000 * 6, np.float32) * 0.1, {"gemini_refine_client": cli})
             self.assertEqual(got, expected)
 
-        # Error gracefully falls back to "mixed"
         bad_cli = SimpleNamespace(interactions=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("net"))))
         self.assertEqual(
             gemini_stt.detect_audio_language(np.ones(16000 * 6, np.float32) * 0.1, {"gemini_refine_client": bad_cli}),
             "mixed",
         )
 
-        # _recover_opening_speech recovers speech before first_s >= 5.0 when prefix has energy
         audio = np.zeros(16000 * 25, np.float32)
-        audio[16000 * 3 : 16000 * 5] = 0.25  # active opening speech at 3-5s
+        audio[16000 * 3 : 16000 * 5] = 0.25
 
         calls = []
 
@@ -1176,7 +1143,7 @@ class OpeningAndSpeakerBoundaryTests(TestCase):
         )
         self.assertEqual(len(calls), 1)
         self.assertEqual([w.w.strip() for w in res], ["Marhamat,", "turing.", "Bugun", "ochiq."])
-        self.assertEqual(res[0].speaker, 1)  # distinct speaker from main speaker 0
+        self.assertEqual(res[0].speaker, 1)
 
     def test_verify_speaker_boundaries_splits_qa_and_merges_neighbor(self):
         import numpy as np
@@ -1184,22 +1151,20 @@ class OpeningAndSpeakerBoundaryTests(TestCase):
 
         vec_judge = [1.0, 0.0, 0.0]
         vec_def = [0.0, 1.0, 0.0]
-        vec_other = [0.4, 0.916, 0.0]  # sim with def ~0.916 >= 0.74 -> cluster merge, sim with judge=0.4 < 0.74
+        vec_other = [0.4, 0.916, 0.0]
 
         def fake_embed(spans):
             s0, e0 = spans[0]
             if len(spans) >= 2:
-                # prototype for speaker
                 if s0 < 10.0:
                     return vec_judge
                 if s0 < 30.0:
                     return vec_def
                 return vec_other
-            # sentence-level checks
             if abs(s0 - 236.6) < 0.2:
-                return [0.781, 0.311, 0.0]  # matches Judge strongly
+                return [0.781, 0.311, 0.0]
             if abs(s0 - 240.0) < 0.5:
-                return [0.342, 0.971, 0.0]  # matches Defendant strongly
+                return [0.342, 0.971, 0.0]
             if s0 < 236.0:
                 return vec_judge
             if s0 < 270.0:
@@ -1223,7 +1188,6 @@ class OpeningAndSpeakerBoundaryTests(TestCase):
         audio = np.zeros(16000 * 260, np.float32)
         fixed = pipeline.verify_speaker_boundaries(audio, utts, {"embed_fn": fake_embed})
 
-        # Duplicate cluster 2 merged into 1; Q&A split & Judge's question merged into 232.6 utterance
         self.assertEqual(len({u.speaker for u in fixed}), 2)
         q_utt = next(u for u in fixed if "nima bo'ldi?" in u.text)
         a_utt = next(u for u in fixed if "Matiz to'xtatildi." in u.text)

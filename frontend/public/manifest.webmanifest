@@ -1,6 +1,6 @@
 {
-  "name": "Protokol — sud majlisi bayonnomasi",
-  "short_name": "Protokol",
+  "name": "Protokol Agent",
+  "short_name": "Protokol Agent",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f6f5",

@@ -1,4 +1,3 @@
-"""Tizim ishlov vaqti va kotib tezligi bilan solishtirish metrikalari."""
 from __future__ import annotations
 
 from typing import Iterable
@@ -47,7 +46,6 @@ def word_counts_for_ids(recording_ids: Iterable[int]) -> dict[int, int]:
 
 
 def estimate_human_seconds(duration: float, word_count: int, wpm: int | None = None) -> float:
-    """Inson kotib sarflaydigan haqiqiyroq vaqt (sekund): so'z/80 daq yoki kamida audio uzunligi."""
     wpm = max(1, wpm or human_wpm())
     dur = max(0.0, float(duration or 0))
     typing_seconds = (word_count * 60.0 / wpm) if word_count > 0 else 0.0

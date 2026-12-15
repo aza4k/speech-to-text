@@ -1,8 +1,3 @@
-"""Audio → gapiruvchilar → matn → vaqtga bog'langan jumlalar.
-
-Bu modul Django'ga bog'liq emas (faqat `run_pipeline` progress callback oladi),
-shuning uchun alohida sinash oson.
-"""
 from __future__ import annotations
 
 import logging
@@ -25,8 +20,6 @@ SR = 16000
 ProgressFn = Callable[[int, str], None]
 
 
-# ---------------------------------------------------------------- audio
-
 def probe_duration(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
@@ -39,7 +32,6 @@ def probe_duration(path: Path) -> float:
 
 
 def load_audio(path: Path) -> np.ndarray:
-    """Istalgan formatdagi audioni 16 kHz mono float32 ga o'giradi (ffmpeg)."""
     proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
@@ -61,7 +53,6 @@ def has_audio_stream(path: Path) -> bool:
 
 
 def write_peaks(src: Path, dst: Path, bins: int = 1200) -> list[float]:
-    """Pleyer to'lqin shakli uchun: audioni `bins` bo'lakka bo'lib, har biridagi cho'qqi amplituda (0..1)."""
     proc = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-i", str(src), "-ac", "1", "-ar", "4000", "-f", "f32le", "-"],
         capture_output=True, check=True,
@@ -73,7 +64,7 @@ def write_peaks(src: Path, dst: Path, bins: int = 1200) -> list[float]:
         n = min(bins, a.size)
         edges = np.linspace(0, a.size, n + 1).astype(int)
         raw = np.array([a[edges[i]:edges[i + 1]].max(initial=0.0) for i in range(n)])
-        ref = np.percentile(raw, 98) or 1.0  # bitta baland shovqin hammasini "bosib" qo'ymasin
+        ref = np.percentile(raw, 98) or 1.0
         peaks = [round(float(min(v / ref, 1.0)) ** 0.7, 3) for v in raw]
     import json
     dst.write_text(json.dumps(peaks))
@@ -81,7 +72,6 @@ def write_peaks(src: Path, dst: Path, bins: int = 1200) -> list[float]:
 
 
 def make_playback(src: Path, dst: Path) -> None:
-    """Brauzerda istalgan joyga (0%..99.9%) aniq o'tish (seek) uchun fast-start M4A (yoki CBR MP3) yaratadi."""
     if dst.suffix.lower() == ".mp3":
         cmd = [
             "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-vn", "-map_metadata", "-1",
@@ -96,8 +86,6 @@ def make_playback(src: Path, dst: Path) -> None:
     if proc.returncode != 0:
         raise RuntimeError("Audio konvertatsiya xatosi: " + proc.stderr.decode(errors="ignore")[-500:])
 
-
-# ---------------------------------------------------------------- models (worker ichida bir marta yuklanadi)
 
 _lock = threading.Lock()
 _diar_cache: dict = {}
@@ -121,12 +109,10 @@ def get_diarizer(seg_model: str, emb_model: str, num_speakers: int | None, thres
             )
             if not cfg.validate():
                 raise RuntimeError("Diarizatsiya modeli sozlamalari noto'g'ri (model fayllari topilmadi?)")
-            _diar_cache.clear()  # xotirada faqat bittasini ushlaymiz
+            _diar_cache.clear()
             _diar_cache[key] = sherpa_onnx.OfflineSpeakerDiarization(cfg)
         return _diar_cache[key]
 
-
-# ---------------------------------------------------------------- natija tuzilmalari
 
 @dataclass
 class Word:
@@ -134,7 +120,7 @@ class Word:
     s: float
     e: float
     speaker: int = -1
-    p: float = 1.0  # modelning so'zga ishonchi (0..1)
+    p: float = 1.0
 
 
 @dataclass
@@ -156,11 +142,9 @@ class PipelineResult:
     language: str
     speakers: list[int]
     utterances: list[Utt]
-    voices: dict = field(default_factory=dict)  # speaker -> (embedding, seconds)
-    timings: dict = field(default_factory=dict)  # bosqich -> soniyalar
+    voices: dict = field(default_factory=dict)
+    timings: dict = field(default_factory=dict)
 
-
-# ---------------------------------------------------------------- bosqichlar
 
 def merge_similar_speakers(
     turns: list[tuple[float, float, int]],
@@ -170,7 +154,6 @@ def merge_similar_speakers(
     ghost_seconds: float = 1.8,
     ghost_sim: float = 0.40,
 ) -> list[tuple[float, float, int]]:
-    """Diarizatsiya bir kishini ikkiga bo'lib yuborgan bo'lsa, ERes2Net ovoz izi bo'yicha birlashtiradi."""
     if cfg.get("num_speakers") or not cfg.get("emb_model") or len({t[2] for t in turns}) < 2:
         return turns
 
@@ -188,7 +171,7 @@ def merge_similar_speakers(
     for spk, spans in by_spk.items():
         try:
             embs[spk] = embed_fn(spans)
-        except Exception:  # noqa: BLE001
+        except Exception:
             embs[spk] = None
 
     parent = {spk: spk for spk in by_spk}
@@ -221,10 +204,9 @@ def merge_similar_speakers(
         merged_count += 1
         try:
             embs[keep] = embed_fn(by_spk[keep])
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
-    # 30 s dan uzun audiolarda juda qisqa (ghost) klasterlarni yaqin asosiy gapiruvchiga qo'shamiz
     duration = len(audio) / SR
     if duration >= 30.0:
         mains = [spk for spk in by_spk if find(spk) == spk and secs[spk] >= 4.0 and embs.get(spk) is not None]
@@ -257,17 +239,12 @@ def diarize(audio: np.ndarray, cfg: dict, progress: ProgressFn) -> list[tuple[fl
 
 def make_chunks(turns: list[tuple[float, float, int]], duration: float,
                 merge_gap: float = 1.0, max_len: float = 28.0, min_len: float = 0.4) -> list[tuple[float, float, int]]:
-    """Diarizatsiya bo'laklarini STT uchun bo'laklarga aylantiradi.
-
-    - ustma-ust tushgan bo'laklar kesiladi (bir audio ikki marta matnga aylanmasin);
-    - bir gapiruvchining yaqin bo'laklari birlashtiriladi (kontekst va tezlik uchun).
-    """
     clean: list[list] = []
     for s, e, spk in sorted(turns):
         if clean and s < clean[-1][1]:
             if e <= clean[-1][1]:
-                continue  # to'liq ichida — oldingi bo'lak qamrab olgan
-            mid = (s + clean[-1][1]) / 2  # chegarani ustma-ust qismning o'rtasiga qo'yamiz
+                continue
+            mid = (s + clean[-1][1]) / 2
             clean[-1][1] = mid
             s = mid
         if e - s < min_len:
@@ -284,12 +261,11 @@ def make_chunks(turns: list[tuple[float, float, int]], duration: float,
 
 
 ALLOWED_LANGS = stt.LANGS
-collapse_repeats = stt.collapse_repeats  # orqaga moslik (testlar va eski importlar)
+collapse_repeats = stt.collapse_repeats
 
 
 def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]], cfg: dict,
                       progress: ProgressFn) -> tuple[list["Word"], list[tuple[float, float, str]], str]:
-    """Har bir bo'lakni tilini aniqlab (uz/ru), mos modelda matnga aylantiradi. Batafsil: stt.py / gemini_stt.py."""
     if cfg.get("stt_engine") == "gemini":
         from . import gemini_stt
 
@@ -314,7 +290,7 @@ def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]],
         for w in res.words:
             ws, we = offset + w.s, offset + w.e
             mid = (ws + we) / 2
-            if mid < s - 0.05 or mid > e + 0.05:  # padding ichidagi so'z — qo'shni bo'lakka tegishli
+            if mid < s - 0.05 or mid > e + 0.05:
                 continue
             words.append(Word(w=w.w, s=ws, e=we, speaker=spk, p=w.p))
         chunk_langs.append((s, e, res.lang))
@@ -330,8 +306,6 @@ SENT_END = (".", "?", "!", "…")
 def group_utterances(
     words: list[Word], seg_langs: list[tuple], max_len: float = 25.0, pause: float = 1.2, default_lang: str = "",
 ) -> list[Utt]:
-    """So'zlarni jumlalarga yig'adi: gapiruvchi almashsa, uzun pauza bo'lsa yoki
-    jumla tugab, bo'lak juda uzun bo'lsa — yangi jumla boshlanadi."""
     utts: list[Utt] = []
     cur: Utt | None = None
     for w in words:
@@ -347,7 +321,6 @@ def group_utterances(
             utts.append(cur)
         cur.words.append(w)
         cur.end = max(cur.end, w.e)
-    # har bir jumlaning tili — u tushgan segment (yoki eng yaqin segment) tili
     for u in utts:
         mid = (u.start + u.end) / 2
         for s, e, lang in seg_langs:
@@ -366,8 +339,6 @@ _PUNCT_ONLY = re.compile(r"^[\s.,!?…;:]+$")
 
 
 def clean_punctuation(utts: list[Utt]) -> None:
-    """Whisper ba'zan alohida tinish belgisini qo'shadi ("mumkin. ."): yolg'iz belgini oldingi so'zga
-    yopishtiramiz, oldingi so'z allaqachon tinish belgisi bilan tugasa — tashlab yuboramiz."""
     for u in utts:
         out: list[Word] = []
         for w in u.words:
@@ -377,14 +348,13 @@ def clean_punctuation(utts: list[Utt]) -> None:
                     prev.w = prev.w.rstrip() + w.w.strip()[:1]
                     prev.e = max(prev.e, w.e)
                 continue
-            if _PUNCT_ONLY.match(w.w):  # jumla boshidagi yolg'iz belgi
+            if _PUNCT_ONLY.match(w.w):
                 continue
             out.append(w)
         u.words = out
 
 
 def capitalize_sentences(utts: list[Utt]) -> None:
-    """Model matnni kichik harf bilan yozadi; bayonnoma uchun gap boshini katta harf qilamiz."""
     for u in utts:
         start_of_sentence = True
         for w in u.words:
@@ -397,7 +367,6 @@ def capitalize_sentences(utts: list[Utt]) -> None:
 
 
 def relabel(utts: list[Utt]) -> list[int]:
-    """Gapiruvchilarni birinchi chiqish tartibida 0,1,2... deb qayta raqamlaydi."""
     mapping: dict[int, int] = {}
     for u in utts:
         if u.speaker not in mapping:
@@ -409,7 +378,6 @@ def relabel(utts: list[Utt]) -> list[int]:
 
 
 def _split_utt_sentences(u: Utt) -> list[list[Word]]:
-    """Jumlani tinish belgisi (.?!…) bo'yicha gaplarga ajratadi."""
     sents: list[list[Word]] = []
     cur: list[Word] = []
     for w in u.words:
@@ -424,7 +392,6 @@ def _split_utt_sentences(u: Utt) -> list[list[Word]]:
 
 
 def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> list[Utt]:
-    """ERes2Net ovoz izi bo'yicha savol-javob chegaralarini va bir odam klasterlarini tekshiradi."""
     embed_fn = cfg.get("embed_fn")
     emb_model = cfg.get("emb_model")
     if (not embed_fn and not emb_model) or len(utts) < 2:
@@ -437,7 +404,6 @@ def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> 
             return embed_fn(spans)
         return voice.embed(emb_model, voice.collect(audio, spans, min_seg=0.3), min_seconds=min_seconds)
 
-    # 1. Har bir gapiruvchi uchun ovoz etaloni (>= 3.0 s)
     spans_by_spk: dict[int, list[tuple[float, float]]] = {}
     for u in utts:
         spans_by_spk.setdefault(u.speaker, []).append((u.start, u.end))
@@ -451,13 +417,12 @@ def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> 
             emb = _embed(spans, min_seconds=1.5)
             if emb:
                 protos[spk] = emb
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if not protos:
         return utts
 
-    # 2. Konservativ klaster birlashtirish (bir odam ikkiga ajralgan bo'lsa: sim >= 0.74)
     if not cfg.get("num_speakers") and len(protos) >= 2:
         merged_clusters = 0
         while len(protos) >= 2:
@@ -486,12 +451,11 @@ def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> 
                 new_emb = _embed(spans_by_spk[keep], min_seconds=1.5)
                 if new_emb:
                     protos[keep] = new_emb
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         if merged_clusters:
             log.info("Ovoz izi bo'yicha %d ta bir xil gapiruvchi klasteri birlashtirildi", merged_clusters)
 
-    # 3. Gap darajasida qo'shni chegaralarni akustik tekshirish
     reassigned_utts: list[Utt] = []
     splits_or_fixes = 0
     for i, u in enumerate(utts):
@@ -514,7 +478,7 @@ def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> 
             if s_end - s_start >= 1.6 and len(protos) >= 2:
                 try:
                     emb = _embed([(s_start, s_end)], min_seconds=0.8)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     emb = None
                 if emb:
                     cur_sim = voice.similarity(emb, protos[u.speaker]) if u.speaker in protos else -1.0
@@ -539,7 +503,6 @@ def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> 
     if splits_or_fixes:
         log.info("Ovoz izi bo'yicha %d ta savol-javob chegarasi tuzatildi", splits_or_fixes)
 
-    # 4. Bir xil gapiruvchining yaqin ketma-ket jumlalarini qayta birlashtirish
     final_utts: list[Utt] = []
     for u in reassigned_utts:
         if (
@@ -640,7 +603,6 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
     capitalize_sentences(utts)
     speakers = relabel(utts)
 
-    # Har bir gapiruvchining ovoz izi — tanish ovozlar bilan solishtirish uchun
     voices = {}
     if cfg.get("emb_model"):
         from . import voice
@@ -650,7 +612,7 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
             secs = sum(e - s for s, e in spans)
             try:
                 emb = voice.embed(cfg["emb_model"], voice.collect(audio, spans))
-            except Exception:  # noqa: BLE001 — ovoz izi ixtiyoriy
+            except Exception:
                 log.warning("Ovoz izi hisoblanmadi (gapiruvchi %s)", spk)
                 emb = None
             voices[spk] = (emb, round(secs, 1))

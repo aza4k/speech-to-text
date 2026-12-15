@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  Activity, AudioLines, BarChart3, Clock3, FileText, Gauge, Timer, Upload, Users, Zap,
-} from "lucide-react";
+import { Upload } from "lucide-react";
 import { useApp } from "../App.jsx";
-import { api, fmtExactDuration, fmtNumber, fmtRelative, fmtTime, STAGE_LABELS } from "../api.js";
+import { api, fmtExactDuration, fmtNumber, fmtRelative, fmtTime, getStageLabels } from "../api.js";
 import UploadSheet from "../components/UploadSheet.jsx";
 import { StatusChip } from "../components/ui.jsx";
+import { translateStage, useI18n } from "../i18n.jsx";
 
 function liveElapsedSeconds(rec, nowMs) {
   if (rec.status !== "processing") return rec.processing_seconds || 0;
@@ -17,8 +16,17 @@ function liveElapsedSeconds(rec, nowMs) {
   return rec.elapsed_seconds ?? 0;
 }
 
+function stageTooltip(stageTimings, lang) {
+  const stageLabels = getStageLabels(lang);
+  const parts = Object.entries(stageTimings || {})
+    .filter(([k, v]) => k !== "total" && v > 0)
+    .map(([k, v]) => `${stageLabels[k] || k}: ${fmtExactDuration(v, lang)}`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
 export default function StatsPage() {
   const { stats: ctxStats } = useApp();
+  const { lang, t } = useI18n();
   const [data, setData] = useState(ctxStats);
   const [upload, setUpload] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -26,9 +34,7 @@ export default function StatsPage() {
   const load = useCallback(async () => {
     try {
       setData(await api("/api/stats/"));
-    } catch {
-      /* tarmoq xatosi — keyingi urinishda yangilanadi */
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -42,14 +48,14 @@ export default function StatsPage() {
   );
 
   useEffect(() => {
-    const t = setInterval(load, activeJobs.length > 0 ? 2500 : 15000);
-    return () => clearInterval(t);
+    const tmr = setInterval(load, activeJobs.length > 0 ? 2500 : 15000);
+    return () => clearInterval(tmr);
   }, [load, activeJobs.length]);
 
   useEffect(() => {
     if (activeJobs.length === 0) return;
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
+    const tmr = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(tmr);
   }, [activeJobs.length]);
 
   const b = data?.benchmark || {};
@@ -60,17 +66,15 @@ export default function StatsPage() {
       : 0;
 
   return (
-    <main className="page page-wide">
-      <div className="section-title" style={{ marginTop: 12 }}>
+    <main className="page">
+      <div className="page-head">
         <div>
-          <h1 style={{ fontSize: 28 }}>Statistika va samaradorlik</h1>
-          <p className="muted small" style={{ marginTop: 4 }}>
-            Tizim ishlov vaqti hamda kotib tezligining aniq raqamlarda taqqoslanishi
-          </p>
+          <h1>{t("stats.title")}</h1>
+          <p>{t("stats.sub")}</p>
         </div>
         <div className="spacer" />
-        <button className="btn btn-dark btn-sm" onClick={() => setUpload(true)}>
-          <Upload size={16} /> Yangi audio yuklash
+        <button className="btn btn-dark" onClick={() => setUpload(true)}>
+          <Upload size={17} /> {t("stats.upload")}
         </button>
       </div>
 
@@ -79,30 +83,24 @@ export default function StatsPage() {
           {activeJobs.map((job) => {
             const elapsed = liveElapsedSeconds(job, nowMs);
             return (
-              <div key={job.id} className="card card-pad live-banner">
-                <div className="row" style={{ flexWrap: "wrap", gap: 14 }}>
-                  <div className="live-pulse-ic">
-                    <Activity size={20} />
+              <div key={job.id} className="card card-pad stats-live">
+                <div className="stats-live-main">
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <Link to={`/r/${job.id}`} style={{ fontWeight: 600, fontSize: 15.5 }}>
+                      {job.title}
+                    </Link>
+                    <StatusChip status={job.status} progress={job.progress} />
                   </div>
-                  <div style={{ flex: "1 1 240px", minWidth: 0 }}>
-                    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                      <Link to={`/r/${job.id}`} style={{ fontWeight: 700, fontSize: 16 }}>
-                        {job.title}
-                      </Link>
-                      <StatusChip status={job.status} progress={job.progress} />
-                    </div>
-                    <p className="muted small" style={{ marginTop: 4 }}>
-                      {job.stage || "Navbatda"} · Audio: {fmtExactDuration(job.duration)} · Inson bahosi: ~
-                      {fmtExactDuration(job.human_seconds)}
-                    </p>
-                    <div className="bar" style={{ marginTop: 10, maxWidth: 520 }}>
-                      <i style={{ width: `${job.progress}%` }} />
-                    </div>
+                  <p className="muted small" style={{ marginTop: 4 }}>
+                    {translateStage(job.stage, lang) || t("stats.queued")} · {t("stats.audioLabel", { dur: fmtExactDuration(job.duration, lang) })}
+                  </p>
+                  <div className="bar thin" style={{ marginTop: 10 }}>
+                    <i style={{ width: `${job.progress}%` }} />
                   </div>
-                  <div className="live-stopwatch">
-                    <span>{job.status === "processing" ? "Jonli ishlov vaqti" : "Navbatda"}</span>
-                    <b className="tabular">{job.status === "processing" ? fmtTime(elapsed) : "00:00"}</b>
-                  </div>
+                </div>
+                <div className="stats-live-clock">
+                  <span className="xs muted">{t("stats.procLabel")}</span>
+                  <b className="tabular">{job.status === "processing" ? fmtTime(elapsed) : "00:00"}</b>
                 </div>
               </div>
             );
@@ -110,184 +108,121 @@ export default function StatsPage() {
         </section>
       )}
 
-      <section className="card card-pad stats-hero">
-        <div className="row" style={{ flexWrap: "wrap", gap: 12, marginBottom: 18 }}>
-          <div className="card-title" style={{ marginBottom: 0 }}>
-            <Zap size={18} /> Umumiy tizim va kotib tezligi taqqoslanishi
-          </div>
-          <div className="spacer" />
-          {hasBenchmark && (
-            <span className="speed-badge lg">
-              <Gauge size={15} /> {b.avg_human_speedup_x}× odamdan tezroq
-            </span>
-          )}
+      <section className="stats-grid">
+        <div className="card stats-tile">
+          <span className="stats-tile-label">{t("stats.speed")}</span>
+          <b className="tabular">{hasBenchmark ? `${b.avg_human_speedup_x}×` : "—"}</b>
+          <small>{hasBenchmark ? t("stats.fasterThanHuman") : t("stats.waitDone")}</small>
         </div>
 
-        <div className="stats-kpis">
-          <div className="stats-kpi accent">
-            <div className="stats-kpi-top">
-              <span>Odamdan tezlik</span>
-              <Zap size={16} />
-            </div>
-            <b className="tabular">{hasBenchmark ? `${b.avg_human_speedup_x}×` : "—"}</b>
-            <small>
-              {hasBenchmark
-                ? `Real vaqtdan ${b.avg_realtime_x}× tez (1 daq audio = ${(60 / Math.max(b.avg_realtime_x || 1, 0.1)).toFixed(1)} s)`
-                : "Kamida 1 ta tayyor yozuv kerak"}
-            </small>
-          </div>
-
-          <div className="stats-kpi">
-            <div className="stats-kpi-top">
-              <span>Jami tejalgan vaqt</span>
-              <Timer size={16} />
-            </div>
-            <b className="tabular">{hasBenchmark ? fmtExactDuration(b.total_time_saved_seconds) : "—"}</b>
-            <small>
-              {hasBenchmark
-                ? `${b.time_saved_pct}% vaqt tejaldi (Inson: ~${fmtExactDuration(b.total_human_seconds)})`
-                : "—"}
-            </small>
-          </div>
-
-          <div className="stats-kpi">
-            <div className="stats-kpi-top">
-              <span>Tizim yozish tezligi</span>
-              <BarChart3 size={16} />
-            </div>
-            <b className="tabular">{b.avg_ai_wpm ? `${fmtNumber(b.avg_ai_wpm)} so'z/daq` : "—"}</b>
-            <small>Inson kotib o'rtacha tezligi: {b.human_wpm || 80} so'z/daq</small>
-          </div>
-
-          <div className="stats-kpi">
-            <div className="stats-kpi-top">
-              <span>Jami qayta ishlandi</span>
-              <AudioLines size={16} />
-            </div>
-            <b className="tabular">{fmtNumber(b.completed_count || 0)} ta</b>
-            <small>
-              {fmtExactDuration(b.total_audio_seconds)} audio · {fmtNumber(b.total_words || 0)} so'z ·{" "}
-              {fmtNumber(b.total_speakers || 0)} gapiruvchi
-            </small>
-          </div>
+        <div className="card stats-tile">
+          <span className="stats-tile-label">{t("stats.saved")}</span>
+          <b className="tabular">{hasBenchmark ? fmtExactDuration(b.total_time_saved_seconds, lang) : "—"}</b>
+          <small>{hasBenchmark ? t("stats.savedPct", { pct: b.time_saved_pct }) : "—"}</small>
         </div>
 
-        {hasBenchmark && (
-          <div className="compare-bars">
-            <div className="compare-row">
-              <div className="compare-label">
-                <span>Inson kotib (qo'lda eshitish, ajratish va yozish)</span>
-                <b className="tabular">{fmtExactDuration(b.total_human_seconds)}</b>
-              </div>
-              <div className="compare-track">
-                <div className="compare-fill human" style={{ width: "100%" }} />
-              </div>
-            </div>
-            <div className="compare-row">
-              <div className="compare-label">
-                <span>Tizim (matn, gapiruvchilar va tahrir)</span>
-                <b className="tabular" style={{ color: "var(--green-700)" }}>
-                  {fmtExactDuration(b.total_processing_seconds)}
-                </b>
-              </div>
-              <div className="compare-track">
-                <div className="compare-fill sys" style={{ width: `${aiWidthPct}%` }} />
-              </div>
-            </div>
-            <p className="muted xs" style={{ marginTop: 10 }}>
-              Hisoblash metodikasi: tajribali sud kotibining o'rtacha yozish tezligi{" "}
-              <b>{b.human_wpm || 80} so'z/daqiqa</b> deb olingan (kamida audio uzunligicha tinglash vaqti hisobga olinadi).
-            </p>
-          </div>
-        )}
+        <div className="card stats-tile">
+          <span className="stats-tile-label">{t("stats.wpmTitle")}</span>
+          <b className="tabular">{b.avg_ai_wpm ? t("stats.wpmVal", { n: fmtNumber(b.avg_ai_wpm) }) : "—"}</b>
+          <small>{t("stats.wpmSub", { n: b.human_wpm || 80 })}</small>
+        </div>
+
+        <div className="card stats-tile">
+          <span className="stats-tile-label">{t("stats.processed")}</span>
+          <b className="tabular">{t("stats.countTa", { n: fmtNumber(b.completed_count || 0) })}</b>
+          <small>
+            {t("stats.audioWords", { dur: fmtExactDuration(b.total_audio_seconds, lang), words: fmtNumber(b.total_words || 0) })}
+          </small>
+        </div>
       </section>
 
-      <section className="card card-pad" style={{ marginTop: 20 }}>
-        <div className="card-title">
-          <Clock3 size={17} /> Har bir audio bo'yicha aniq ko'rsatkichlar
-        </div>
+      {hasBenchmark && (
+        <section className="card card-pad stats-compare">
+          <div className="card-title">{t("stats.compareTitle")}</div>
+          <div className="stats-bar-row">
+            <div className="stats-bar-head">
+              <span>{t("stats.humanRow")}</span>
+              <b className="tabular">{fmtExactDuration(b.total_human_seconds, lang)}</b>
+            </div>
+            <div className="stats-bar-track">
+              <div className="stats-bar-fill human" style={{ width: "100%" }} />
+            </div>
+          </div>
+          <div className="stats-bar-row">
+            <div className="stats-bar-head">
+              <span>{t("common.system")}</span>
+              <b className="tabular" style={{ color: "var(--green-700)" }}>
+                {fmtExactDuration(b.total_processing_seconds, lang)}
+              </b>
+            </div>
+            <div className="stats-bar-track">
+              <div className="stats-bar-fill sys" style={{ width: `${aiWidthPct}%` }} />
+            </div>
+          </div>
+          <p className="muted xs" style={{ marginTop: 12 }}>
+            {t("stats.methodNote", { wpm: b.human_wpm || 80 })}
+          </p>
+        </section>
+      )}
+
+      <section className="card card-pad" style={{ marginTop: 16 }}>
+        <div className="card-title">{t("stats.tableTitle")}</div>
         {rows.length === 0 ? (
-          <p className="muted small">Hozircha yozuvlar yo'q. Yangi audio yuklab natijani kuzating.</p>
+          <p className="muted small">{t("stats.empty")}</p>
         ) : (
           <div className="stats-table-wrap">
             <table className="stats-table">
               <thead>
                 <tr>
-                  <th>Majlis / Fayl</th>
-                  <th>Holat</th>
-                  <th>Audio uzunligi</th>
-                  <th>Ishlov vaqti</th>
-                  <th>Hajm</th>
-                  <th>Inson bahosi</th>
-                  <th>Odamdan tez</th>
-                  <th>Tejalgan vaqt</th>
+                  <th>{t("stats.colRec")}</th>
+                  <th className="num">{t("stats.colAudio")}</th>
+                  <th className="num">{t("stats.colProc")}</th>
+                  <th className="num">{t("stats.colHuman")}</th>
+                  <th className="num">{t("stats.colSpeed")}</th>
+                  <th className="num">{t("stats.colSaved")}</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => {
                   const elapsed = liveElapsedSeconds(r, nowMs);
-                  const stages = Object.entries(r.stage_timings || {}).filter(([k, v]) => k !== "total" && v > 0);
+                  const tip = stageTooltip(r.stage_timings, lang);
                   return (
                     <tr key={r.id}>
                       <td>
-                        <Link to={`/r/${r.id}`} className="stats-rec-link">
-                          <b>{r.title}</b>
-                          <span className="xs muted">
-                            {r.case_number ? `${r.case_number} · ` : ""}
-                            {fmtRelative(r.created_at)}
-                          </span>
-                        </Link>
+                        <div className="stats-rec-cell">
+                          <Link to={`/r/${r.id}`} className="stats-rec-link">
+                            <b>{r.title}</b>
+                            <span className="xs muted">
+                              {r.case_number ? `${r.case_number} · ` : ""}
+                              {fmtRelative(r.created_at, lang)}
+                            </span>
+                          </Link>
+                          {r.status !== "done" && <StatusChip status={r.status} progress={r.progress} />}
+                        </div>
                       </td>
-                      <td>
-                        <StatusChip status={r.status} progress={r.progress} />
-                      </td>
-                      <td className="tabular">{fmtExactDuration(r.duration)}</td>
-                      <td>
+                      <td className="num tabular">{fmtExactDuration(r.duration, lang)}</td>
+                      <td className="num tabular" title={tip}>
                         {r.status === "processing" ? (
                           <div>
-                            <b className="tabular" style={{ color: "var(--green-700)" }}>
-                              {fmtTime(elapsed)}
-                            </b>
-                            <div className="xs muted">{r.stage}</div>
+                            <b style={{ color: "var(--green-700)" }}>{fmtTime(elapsed)}</b>
+                            <div className="xs muted">{translateStage(r.stage, lang)}</div>
                           </div>
                         ) : (
-                          <div>
-                            <b className="tabular">{fmtExactDuration(r.processing_seconds)}</b>
-                            {r.ai_wpm > 0 && <div className="xs muted">{fmtNumber(r.ai_wpm)} so'z/daq</div>}
-                            {stages.length > 0 && (
-                              <div className="stage-chips">
-                                {stages.map(([k, v]) => (
-                                  <span key={k} className="stage-chip" title={STAGE_LABELS[k] || k}>
-                                    {STAGE_LABELS[k] || k}: {fmtExactDuration(v)}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                          <span>{fmtExactDuration(r.processing_seconds, lang)}</span>
                         )}
                       </td>
-                      <td className="tabular">
-                        <span className="row xs muted" style={{ gap: 6 }}>
-                          <Users size={12} /> {r.speaker_count} · <FileText size={12} /> {fmtNumber(r.word_count)} so'z
-                        </span>
-                      </td>
-                      <td className="tabular">{r.human_seconds > 0 ? `~${fmtExactDuration(r.human_seconds)}` : "—"}</td>
-                      <td>
+                      <td className="num tabular">{r.human_seconds > 0 ? fmtExactDuration(r.human_seconds, lang) : "—"}</td>
+                      <td className="num tabular">
                         {r.human_speedup_x ? (
-                          <div>
-                            <span className="speed-badge">{r.human_speedup_x}× tez</span>
-                            <div className="xs muted tabular" style={{ marginTop: 3 }}>
-                              {r.realtime_x}× real vaqt
-                            </div>
-                          </div>
+                          <span className="stats-speed">{r.human_speedup_x}×</span>
                         ) : (
                           "—"
                         )}
                       </td>
-                      <td className="tabular">
+                      <td className="num tabular">
                         {r.human_speedup_x ? (
                           <div>
-                            <b>{fmtExactDuration(r.time_saved_seconds)}</b>
+                            <b>{fmtExactDuration(r.time_saved_seconds, lang)}</b>
                             <div className="xs muted">{r.time_saved_pct}%</div>
                           </div>
                         ) : (

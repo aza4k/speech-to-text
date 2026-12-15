@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
-import { STATUS_LABELS } from "../api.js";
+import { getStatusLabels } from "../api.js";
+import { useI18n } from "../i18n.jsx";
 
 export function LogoMark({ size = 30 }) {
   return (
@@ -24,25 +25,29 @@ export function LogoMark({ size = 30 }) {
 }
 
 export function Brand() {
+  const { t } = useI18n();
   return (
     <span className="brand">
       <LogoMark />
-      <span>Protokol</span>
+      <span>{t("brand.name")}</span>
     </span>
   );
 }
 
 export function StatusChip({ status, progress }) {
+  const { lang } = useI18n();
+  const labels = getStatusLabels(lang);
   return (
     <span className={`chip chip-${status}`}>
       {(status === "processing" || status === "pending") && <i className="pulse" />}
-      {STATUS_LABELS[status]}
+      {labels[status]}
       {status === "processing" && progress > 0 && ` · ${progress}%`}
     </span>
   );
 }
 
 export function Sheet({ title, icon, onClose, children, wide, footer }) {
+  const { t } = useI18n();
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose?.();
     window.addEventListener("keydown", onKey);
@@ -59,7 +64,7 @@ export function Sheet({ title, icon, onClose, children, wide, footer }) {
         <div className="sheet-head">
           {icon}
           <h3>{title}</h3>
-          <button className="icon-btn" onClick={onClose} aria-label="Yopish">
+          <button className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
             <X size={18} />
           </button>
         </div>
@@ -70,7 +75,6 @@ export function Sheet({ title, icon, onClose, children, wide, footer }) {
   );
 }
 
-/** Bosh sahifadagi bezak to'lqin (statik, yengil animatsiya) */
 export function DecoWave({ bars = 13, seed = 1, height = 70 }) {
   const items = [];
   for (let i = 0; i < bars; i++) {
@@ -86,7 +90,6 @@ export function DecoWave({ bars = 13, seed = 1, height = 70 }) {
   );
 }
 
-/** Kanvasga cho'qqilar asosida to'lqin chizish (pleyer va mini pleyer) */
 export function drawBars(canvas, peaks, { progress = 0, played = "#fff", rest = "rgba(255,255,255,.35)", bar = 3, gap = 2, minH = 2 } = {}) {
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
@@ -164,7 +167,6 @@ export function Switch({ on, dark }) {
   return <span className={`switch ${dark ? "dark" : ""} ${on ? "on" : ""}`} aria-hidden="true" />;
 }
 
-/** Matn ichida topilgan so'zlarni belgilash (natijalar ro'yxati uchun) */
 export function Highlight({ text, matches }) {
   if (!matches?.length) return text;
   const words = text.split(/(\s+)/);

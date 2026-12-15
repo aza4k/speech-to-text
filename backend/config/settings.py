@@ -1,13 +1,8 @@
-"""AI Protokol — Django sozlamalari.
-
-Barcha muhim qiymatlar muhit o'zgaruvchilari orqali o'zgartiriladi (.env fayli
-`deploy/` ichidagi systemd unitlari tomonidan yuklanadi).
-"""
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent          # backend/
-PROJECT_DIR = BASE_DIR.parent                               # ai-protokol/
+BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_DIR = BASE_DIR.parent
 DATA_DIR = Path(os.environ.get("AIP_DATA_DIR", PROJECT_DIR / "data"))
 MODELS_DIR = Path(os.environ.get("AIP_MODELS_DIR", PROJECT_DIR / "models"))
 FRONTEND_DIST = Path(os.environ.get("AIP_FRONTEND_DIST", PROJECT_DIR / "frontend" / "dist"))
@@ -17,7 +12,6 @@ def _secret_key():
     key = os.environ.get("DJANGO_SECRET_KEY")
     if key:
         return key
-    # Kalit berilmagan bo'lsa, bir marta yaratib, data/ ichida saqlaymiz.
     path = DATA_DIR / ".secret_key"
     if path.exists():
         return path.read_text().strip()
@@ -79,7 +73,6 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": DATA_DIR / "db.sqlite3",
-        # Web va worker jarayonlari bir vaqtda yozganda bloklanmasligi uchun WAL.
         "OPTIONS": {
             "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
             "transaction_mode": "IMMEDIATE",
@@ -102,13 +95,11 @@ STATIC_ROOT = DATA_DIR / "static"
 MEDIA_ROOT = DATA_DIR / "media"
 MEDIA_URL = "/media/"
 
-# React build (frontend/dist) WhiteNoise orqali beriladi; index.html esa SPA view orqali.
 WHITENOISE_ROOT = FRONTEND_DIST if FRONTEND_DIST.exists() else None
 WHITENOISE_MAX_AGE = 3600
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Yuklanadigan audio hajmi (nginx'da ham client_max_body_size shunga mos).
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 AIP_MAX_UPLOAD_MB = int(os.environ.get("AIP_MAX_UPLOAD_MB", "500"))
@@ -123,10 +114,9 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
-    "NUM_PROXIES": 1,  # nginx orqasida: login cheklovi haqiqiy mijoz IP bo'yicha
+    "NUM_PROXIES": 1,
 }
 
-# ---- Nutq va gapiruvchi modellari ----
 AIP_STT_ENGINE = os.environ.get("AIP_STT_ENGINE", "local").strip().lower()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 AIP_GEMINI_TRANSCRIBE_MODEL = os.environ.get("AIP_GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
@@ -140,15 +130,10 @@ AIP_STT_MODEL = os.environ.get("AIP_STT_MODEL", str(MODELS_DIR / "stt"))
 AIP_STT_COMPUTE = os.environ.get("AIP_STT_COMPUTE", "int8")
 AIP_STT_THREADS = int(os.environ.get("AIP_STT_THREADS", "4"))
 AIP_STT_BEAM = int(os.environ.get("AIP_STT_BEAM", "1"))
-# Ruscha nutq uchun kuchli ko'p tilli model (bo'lmasa o'zbek modeli ishlatiladi)
 AIP_STT_MODEL_RU = os.environ.get("AIP_STT_MODEL_RU", str(MODELS_DIR / "stt-ru"))
-# Neytral til aniqlovchi (kichik ko'p tilli Whisper). Bo'lmasa AIP_STT_MODEL_RU ishlatiladi.
 AIP_LID_MODEL = os.environ.get("AIP_LID_MODEL", str(MODELS_DIR / "lid"))
-# Qo'shimcha hotwords (ismlar, atamalar), vergul yoki bo'sh joy bilan
 AIP_HOTWORDS = os.environ.get("AIP_HOTWORDS", "")
-# Jonli rejim: alohida jarayon (manage.py run_live), o'z modeli bilan
 AIP_LIVE_THREADS = int(os.environ.get("AIP_LIVE_THREADS", "2"))
-# CPU'da jonli kechikishni kamaytirish uchun ruscha nutqqa kichikroq model berish mumkin (bo'sh — AIP_STT_MODEL_RU)
 AIP_LIVE_STT_MODEL_RU = os.environ.get("AIP_LIVE_STT_MODEL_RU", "")
 AIP_LIVE_MAX_HOURS = float(os.environ.get("AIP_LIVE_MAX_HOURS", "6"))
 AIP_DIAR_SEGMENTATION = os.environ.get(
@@ -158,8 +143,6 @@ AIP_DIAR_SEGMENTATION = os.environ.get(
 AIP_DIAR_EMBEDDING = os.environ.get("AIP_DIAR_EMBEDDING", str(MODELS_DIR / "diar" / "embedding.onnx"))
 AIP_DIAR_THRESHOLD = float(os.environ.get("AIP_DIAR_THRESHOLD", "0.72"))
 
-# ---- Samaradorlik (AI vs inson kotib) mezonlari ----
-# Tajribali kotibning o'rtacha yozish tezligi: 80 so'z/daqiqa (kamida audio uzunligicha tinglash vaqti bilan).
 AIP_HUMAN_WPM = int(os.environ.get("AIP_HUMAN_WPM", "80"))
 
 LOGGING = {
@@ -170,11 +153,9 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
 }
 
-# HTTPS sozlanmaguncha COOP sarlavhasi brauzer tomonidan e'tiborsiz qoldiriladi va konsolni to'ldiradi.
-# HTTPS yoqilganda AIP_HTTPS=1 qilib qo'ying.
 if os.environ.get("AIP_HTTPS", "0") == "1":
     SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
     SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")  # nginx TLS'ni tugatadi
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 else:
     SECURE_CROSS_ORIGIN_OPENER_POLICY = None

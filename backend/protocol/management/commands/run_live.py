@@ -1,8 +1,3 @@
-"""Jonli rejim jarayoni: faol sessiyalardagi yangi audioni darhol matnga aylantiradi.
-
-Asosiy worker uzun yozuvlar bilan band bo'lganda ham jonli matn kechikmasligi uchun
-alohida jarayon sifatida ishlaydi (o'z modellari bilan).
-"""
 import logging
 import signal
 import time
@@ -17,7 +12,7 @@ from protocol import live, stt
 from protocol.models import LiveSession
 
 log = logging.getLogger("protocol.live")
-IDLE_FINISH = timedelta(minutes=10)   # shuncha vaqt audio kelmasa sessiya yopiladi
+IDLE_FINISH = timedelta(minutes=10)
 
 
 def live_config() -> dict:
@@ -61,13 +56,12 @@ class Command(BaseCommand):
             close_old_connections()
             busy = False
             now = timezone.now()
-            # Uzoq vaqt audio kelmagan faol sessiyalarni yakunlashga o'tkazamiz
             LiveSession.objects.filter(status=LiveSession.Status.ACTIVE, audio_at__lt=now - IDLE_FINISH).update(
                 status=LiveSession.Status.FINISHING)
             for sess in LiveSession.objects.exclude(status=LiveSession.Status.DONE).order_by("updated_at")[:20]:
                 try:
                     changed = proc.step(sess)
-                except Exception as exc:  # noqa: BLE001 — bitta sessiya xatosi boshqalarini to'xtatmasin
+                except Exception as exc:
                     log.exception("Jonli sessiya #%s xato", sess.pk)
                     sess.error, changed = str(exc)[:500], True
                     if sess.status == LiveSession.Status.FINISHING:
@@ -78,7 +72,6 @@ class Command(BaseCommand):
                     fields.append("status")
                     proc.forget(sess.pk)
                 if changed:
-                    # audio_bytes ni yozmaymiz: shu paytda web jarayon yangi bo'lak qo'shgan bo'lishi mumkin
                     sess.save(update_fields=fields)
                     busy = True
             if not busy:

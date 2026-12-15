@@ -3,10 +3,16 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { CalendarDays, Hash, Search, X } from "lucide-react";
 import { api, fmtDate, fmtTime } from "../api.js";
 import { EmptyArt, Highlight } from "../components/ui.jsx";
+import { useI18n } from "../i18n.jsx";
 
-const SUGGEST = ["18:30", "guvoh", "iltimosnoma", "ekspertiza", "dalil"];
+const SUGGEST = {
+  uz: ["18:30", "guvoh", "iltimosnoma", "ekspertiza", "dalil"],
+  ru: ["18:30", "свидетель", "ходатайство", "экспертиза", "доказательство"],
+  en: ["18:30", "witness", "motion", "forensics", "evidence"],
+};
 
 export default function SearchPage() {
+  const { lang, t } = useI18n();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") || "");
   const [data, setData] = useState(null);
@@ -21,7 +27,7 @@ export default function SearchPage() {
       return;
     }
     const ctrl = new AbortController();
-    const t = setTimeout(async () => {
+    const tmr = setTimeout(async () => {
       setLoading(true);
       try {
         setData(await api(`/api/search/?q=${encodeURIComponent(query)}`, { signal: ctrl.signal }));
@@ -32,7 +38,7 @@ export default function SearchPage() {
       }
     }, 250);
     return () => {
-      clearTimeout(t);
+      clearTimeout(tmr);
       ctrl.abort();
     };
   }, [q, setParams]);
@@ -46,25 +52,27 @@ export default function SearchPage() {
     return [...m.values()];
   }, [data]);
 
+  const suggest = SUGGEST[lang] || SUGGEST.uz;
+
   return (
     <main className="page">
       <section className="search-hero">
-        <h1 style={{ fontSize: "clamp(28px, 3.4vw, 38px)" }}>Barcha majlislardan qidirish</h1>
+        <h1 style={{ fontSize: "clamp(28px, 3.4vw, 38px)" }}>{t("search.title")}</h1>
         <p className="muted" style={{ marginTop: 8 }}>
-          Ism, raqam, summa yoki vaqtni yozing. So'z bilan aytilgan sonlar va kirill/lotin yozuvi ham hisobga olinadi.
+          {t("search.sub")}
         </p>
         <div className="search-input">
           <Search size={20} />
-          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Masalan: Rahimov yoki 18:30" autoFocus aria-label="Qidiruv" />
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("search.ph")} autoFocus aria-label={t("nav.search")} />
           {q && (
-            <button className="tool clear" onClick={() => setQ("")} aria-label="Tozalash">
+            <button className="tool clear" onClick={() => setQ("")} aria-label={t("common.clear")}>
               <X size={18} />
             </button>
           )}
         </div>
         {!q && (
           <div className="suggest">
-            {SUGGEST.map((s) => (
+            {suggest.map((s) => (
               <button key={s} className="btn btn-light btn-xs" onClick={() => setQ(s)}>
                 {s}
               </button>
@@ -82,13 +90,13 @@ export default function SearchPage() {
       {data && (
         <>
           <p className="muted small" style={{ margin: "0 4px 12px" }}>
-            {data.error || (data.total ? `${data.total} ta jumla, ${groups.length} ta yozuvda` : "")}
+            {data.error || (data.total ? t("search.summary", { total: data.total, recs: groups.length }) : "")}
           </p>
           {data.total === 0 && !data.error ? (
             <div className="card empty">
               <EmptyArt />
-              <h3>Hech narsa topilmadi</h3>
-              <p>Boshqa so'z bilan urinib ko'ring yoki ismning bir qismini yozing.</p>
+              <h3>{t("search.emptyTitle")}</h3>
+              <p>{t("search.emptyText")}</p>
             </div>
           ) : (
             groups.map((g) => (
@@ -103,7 +111,7 @@ export default function SearchPage() {
                     )}
                     {g.hearing_date && (
                       <span>
-                        <CalendarDays size={13} /> {fmtDate(g.hearing_date)}
+                        <CalendarDays size={13} /> {fmtDate(g.hearing_date, lang)}
                       </span>
                     )}
                   </span>

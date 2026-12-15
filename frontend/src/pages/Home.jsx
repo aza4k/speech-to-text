@@ -6,9 +6,11 @@ import { greeting } from "../api.js";
 import RecordingCard from "../components/RecordingCard.jsx";
 import UploadSheet from "../components/UploadSheet.jsx";
 import { DecoWave, EmptyArt } from "../components/ui.jsx";
+import { useI18n } from "../i18n.jsx";
 
 export default function Home() {
   const { user, recordings, stats } = useApp();
+  const { lang, t } = useI18n();
   const [upload, setUpload] = useState(false);
   const navigate = useNavigate();
   const recent = (recordings || []).slice(0, 4);
@@ -19,33 +21,33 @@ export default function Home() {
       <div className="home-grid">
         <section className="hero home-hero">
           <div className="greet">
-            <small>{greeting()},</small>
+            <small>{greeting(new Date(), lang)},</small>
             <h1>{name}</h1>
           </div>
 
           <div className="mic-stage">
             <div className="mic-row">
               <DecoWave bars={11} seed={1.3} />
-              <button className="mic-btn" onClick={() => navigate("/record")} aria-label="Yozib olishni boshlash">
+              <button className="mic-btn" onClick={() => navigate("/record")} aria-label={t("home.recAria")}>
                 <Mic size={34} strokeWidth={1.8} />
               </button>
               <DecoWave bars={11} seed={2.1} />
             </div>
-            <div className="mic-hint">Majlisni yozib olish uchun bosing</div>
+            <div className="mic-hint">{t("home.recHint")}</div>
           </div>
 
           <div className="hero-actions">
             <button className="btn btn-light hero-upload" onClick={() => setUpload(true)}>
-              <Upload size={17} /> Tayyor faylni yuklash
+              <Upload size={17} /> {t("home.uploadBtn")}
             </button>
           </div>
 
           <div className="activity glass">
             <div className="activity-head">
-              <BarChart3 size={16} /> Haftalik faollik
+              <BarChart3 size={16} /> {t("home.weekly")}
               <div className="spacer" />
               <Link to="/stats" className="link" style={{ fontSize: 13, fontWeight: 600, color: "var(--green-800)", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                Statistika <ArrowRight size={14} />
+                {t("home.statsLink")} <ArrowRight size={14} />
               </Link>
             </div>
             <div className="tiles">
@@ -54,21 +56,21 @@ export default function Home() {
                   <AudioLines size={16} />
                 </div>
                 <b className="tabular">{stats?.week.recordings ?? "–"}</b>
-                <span>Yozuv</span>
+                <span>{t("home.tileRec")}</span>
               </div>
               <div className="tile">
                 <div className="tile-ic">
                   <Clock3 size={16} />
                 </div>
                 <b className="tabular">{stats ? `${stats.week.minutes}` : "–"}</b>
-                <span>Daqiqa</span>
+                <span>{t("home.tileMin")}</span>
               </div>
               <div className="tile">
                 <div className="tile-ic">
                   <FileText size={16} />
                 </div>
                 <b className="tabular">{stats?.week.protocols ?? "–"}</b>
-                <span>Bayonnoma</span>
+                <span>{t("home.tileProto")}</span>
               </div>
             </div>
           </div>
@@ -76,34 +78,34 @@ export default function Home() {
 
         <div className="side-col">
           <section className="card card-pad">
-            <div className="card-title">Qanday ishlaydi</div>
+            <div className="card-title">{t("home.howTitle")}</div>
             <div className="steps">
               <div className="step">
                 <span className="step-n">1</span>
                 <div>
-                  <b>Yozib oling yoki yuklang</b>
-                  <span>Majlisni shu yerda yozing yoki diktofondagi faylni yuklang.</span>
+                  <b>{t("home.step1Title")}</b>
+                  <span>{t("home.step1Text")}</span>
                 </div>
               </div>
               <div className="step">
                 <span className="step-n">2</span>
                 <div>
-                  <b>Matn va gapiruvchilar</b>
-                  <span>Har bir gap muallifi va audiodagi vaqti bilan matnga aylanadi.</span>
+                  <b>{t("home.step2Title")}</b>
+                  <span>{t("home.step2Text")}</span>
                 </div>
               </div>
               <div className="step">
                 <span className="step-n">3</span>
                 <div>
-                  <b>Tekshiring va tuzating</b>
-                  <span>Ism, raqam yoki vaqtni qidiring — jumla asl yozuvdan eshittiriladi.</span>
+                  <b>{t("home.step3Title")}</b>
+                  <span>{t("home.step3Text")}</span>
                 </div>
               </div>
               <div className="step">
                 <span className="step-n">4</span>
                 <div>
-                  <b>Bayonnoma loyihasi</b>
-                  <span>Tekshirilgan matnni Word hujjati sifatida yuklab oling.</span>
+                  <b>{t("home.step4Title")}</b>
+                  <span>{t("home.step4Text")}</span>
                 </div>
               </div>
             </div>
@@ -111,20 +113,20 @@ export default function Home() {
 
           <section>
             <div className="section-title" style={{ marginTop: 6 }}>
-              <h2>So'nggi yozuvlar</h2>
+              <h2>{t("home.recent")}</h2>
               {recordings?.length > 0 && (
                 <Link to="/recordings" className="link">
-                  Barchasi <ArrowRight size={15} />
+                  {t("home.all")} <ArrowRight size={15} />
                 </Link>
               )}
             </div>
             {recordings === null ? (
-              <div className="card card-pad muted">Yuklanmoqda…</div>
+              <div className="card card-pad muted">{t("common.loading")}</div>
             ) : recent.length === 0 ? (
               <div className="card empty">
                 <EmptyArt />
-                <h3>Hali yozuv yo'q</h3>
-                <p>Birinchi majlisni yozib oling yoki audio faylni yuklang.</p>
+                <h3>{t("home.emptyTitle")}</h3>
+                <p>{t("home.emptyText")}</p>
               </div>
             ) : (
               <div className="rec-list">

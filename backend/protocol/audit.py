@@ -1,4 +1,3 @@
-"""Audit jurnali va audio yaxlitligi (SHA-256)."""
 from __future__ import annotations
 
 import hashlib

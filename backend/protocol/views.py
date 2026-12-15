@@ -29,8 +29,6 @@ from .serializers import (AuditEventSerializer, RecordingCreateSerializer, Recor
 META_FIELDS = ("title", "case_number", "court_name", "hearing_date", "presiding_judge", "secretary")
 
 
-# ------------------------------------------------------------------ auth
-
 @ensure_csrf_cookie
 @api_view(["GET"])
 @permission_classes([permissions.AllowAny])
@@ -95,7 +93,7 @@ def change_password(request):
         return Response({"detail": " ".join(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
     u.set_password(new)
     u.save(update_fields=["password"])
-    update_session_auth_hash(request, u)  # joriy sessiya saqlanib qoladi
+    update_session_auth_hash(request, u)
     return Response({"ok": True})
 
 
@@ -108,7 +106,6 @@ def _own_recordings(request):
 
 @api_view(["GET"])
 def stats(request):
-    """Bosh sahifadagi «Haftalik faollik» kartasi va Statistika sahifasi uchun."""
     qs = _own_recordings(request)
     week = qs.filter(created_at__gte=timezone.now() - timedelta(days=7))
     agg = week.aggregate(n=Count("id"), secs=Sum("duration"), exported=Count("id", filter=Q(export_count__gt=0)))
@@ -126,7 +123,6 @@ def stats(request):
 
 @api_view(["GET"])
 def global_search(request):
-    """Barcha yozuvlar bo'yicha qidiruv."""
     q = (request.query_params.get("q") or "").strip()
     if len(q) < 2:
         return Response({"query": q, "results": [], "total": 0})
@@ -148,8 +144,6 @@ def global_search(request):
             })
     return Response({"query": q, "results": results, "total": total})
 
-
-# ------------------------------------------------------------------ audio (HTTP Range — jumla boshiga aniq o'tish uchun)
 
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
 
@@ -173,7 +167,7 @@ def ranged_file_response(request, path: Path, content_type: str):
         if m.group(1):
             start = int(m.group(1))
             end = int(m.group(2)) if m.group(2) else size - 1
-        else:  # bytes=-500 — oxirgi 500 bayt
+        else:
             start = max(size - int(m.group(2)), 0)
             end = size - 1
         end = min(end, size - 1)
@@ -192,8 +186,6 @@ def ranged_file_response(request, path: Path, content_type: str):
     resp["Cache-Control"] = "private, max-age=3600"
     return resp
 
-
-# ------------------------------------------------------------------ recordings
 
 class RecordingViewSet(viewsets.ModelViewSet):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -278,7 +270,7 @@ class RecordingViewSet(viewsets.ModelViewSet):
         rec = self.get_object()
         if rec.playback_file:
             path = Path(settings.MEDIA_ROOT) / rec.playback_file
-        else:  # hali qayta ishlanmagan — asl faylni beramiz
+        else:
             path = Path(rec.original_file.path)
         ext = path.suffix.lower()
         if ext in (".m4a", ".mp4"):
@@ -329,7 +321,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"])
     def search(self, request, pk=None):
-        """Matn bo'yicha qidiruv (sonlar so'z bilan yozilgan bo'lsa ham) + audio vaqti bo'yicha o'tish."""
         rec = self.get_object()
         q = (request.query_params.get("q") or "").strip()
         if not q:
@@ -340,7 +331,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
             matches = textnorm.find_matches(u.text, q)
             if matches:
                 first_word = matches[0][0]
-                # so'z vaqtini topamiz: tahrirlanmagan bo'lsa words indeksi matn so'zlariga mos
                 seek = u.start
                 if not u.edited:
                     seek = _word_time(u.words, first_word, u.start)
@@ -348,7 +338,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
                     "utterance": u.pk, "start": u.start, "end": u.end, "seek": seek,
                     "speaker": speakers.get(u.speaker_id, ""), "text": u.text, "matches": matches,
                 })
-        # "18:30" yoki "1:02:03" — audio ichidagi vaqt sifatida ham taklif qilamiz
         time_jump = None
         tm = re.fullmatch(r"(?:(\d{1,2}):)?(\d{1,3}):(\d{2})", q)
         if tm:
@@ -374,7 +363,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
                 export.export_docx(rec),
                 content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
-        # RFC 6266: lotin bo'lmagan nomlar (kirill ish raqami) uchun filename*
         resp["Content-Disposition"] = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
         Recording.objects.filter(pk=rec.pk).update(export_count=F("export_count") + 1, last_exported_at=timezone.now())
         audit.log(rec, request.user, AuditEvent.Action.EXPORT, after={"format": fmt})
@@ -391,13 +379,12 @@ class RecordingViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def integrity(self, request, pk=None):
-        """Asl audio faylni qayta hisoblab, yuklangandagi raqamli iz bilan solishtiradi."""
         rec = self.get_object()
         try:
             current = audit.file_sha256(rec.original_file.path)
         except FileNotFoundError:
             return Response({"ok": False, "detail": "Asl audio fayl topilmadi."}, status=status.HTTP_404_NOT_FOUND)
-        if not rec.sha256:  # eski yozuvlar uchun iz birinchi marta yoziladi
+        if not rec.sha256:
             Recording.objects.filter(pk=rec.pk).update(sha256=current)
             rec.sha256 = current
         ok = current == rec.sha256
@@ -406,7 +393,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="facts")
     def facts_list(self, request, pk=None):
-        """Majlisda tilga olingan vaqt, sana, summa va moddalar — har biri audiodagi joyi bilan."""
         rec = self.get_object()
         speakers = {s.pk: s.display_name for s in rec.speakers.all()}
         out = []
@@ -421,7 +407,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"])
     def peaks(self, request, pk=None):
-        """Pleyerdagi to'lqin shakli (waveform) uchun amplituda cho'qqilari."""
         rec = self.get_object()
         if not rec.playback_file:
             return Response({"peaks": []})
@@ -429,7 +414,7 @@ class RecordingViewSet(viewsets.ModelViewSet):
         if not cache.exists():
             try:
                 pipeline.write_peaks(Path(settings.MEDIA_ROOT) / rec.playback_file, cache)
-            except Exception:  # noqa: BLE001 — waveform ixtiyoriy
+            except Exception:
                 return Response({"peaks": []})
         resp = Response({"peaks": json.loads(cache.read_text())})
         resp["Cache-Control"] = "private, max-age=86400"
@@ -437,7 +422,6 @@ class RecordingViewSet(viewsets.ModelViewSet):
 
 
 def _word_time(words, text_word_index, default):
-    """Matndagi (bo'sh joy bo'yicha) so'z indeksiga mos whisper so'zining boshlanish vaqti."""
     n = 0
     for w in words:
         parts = w["w"].split()
@@ -493,7 +477,6 @@ class SpeakerViewSet(_OwnedMixin, mixins.UpdateModelMixin, viewsets.GenericViewS
 
     @action(detail=True, methods=["post"])
     def remember(self, request, pk=None):
-        """Shu ishtirokchining ovozini eslab qolish: keyingi majlislarda u avtomatik taniladi."""
         spk = self.get_object()
         rec = spk.recording
         name = (request.data.get("name") or spk.name or "").strip()
@@ -501,13 +484,13 @@ class SpeakerViewSet(_OwnedMixin, mixins.UpdateModelMixin, viewsets.GenericViewS
             return Response({"detail": "Avval ishtirokchiga nom bering (masalan, «Raislik qiluvchi»)."},
                             status=status.HTTP_400_BAD_REQUEST)
         emb, secs = spk.embedding, spk.voice_seconds
-        if not emb:  # eski yozuvlar: izni hozir hisoblaymiz
+        if not emb:
             spans = list(spk.utterances.values_list("start", "end"))
             secs = round(sum(e - s for s, e in spans), 1)
             try:
                 audio_data = pipeline.load_audio(Path(rec.original_file.path))
                 emb = voice.embed(settings.AIP_DIAR_EMBEDDING, voice.collect(audio_data, spans))
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 return Response({"detail": f"Ovoz izini hisoblab bo'lmadi: {e}"}, status=status.HTTP_400_BAD_REQUEST)
             Speaker.objects.filter(pk=spk.pk).update(embedding=emb, voice_seconds=secs)
         if not emb:
@@ -527,7 +510,6 @@ class SpeakerViewSet(_OwnedMixin, mixins.UpdateModelMixin, viewsets.GenericViewS
 
     @action(detail=True, methods=["post"])
     def merge(self, request, pk=None):
-        """Diarizatsiya bitta odamni ikkiga bo'lib yuborsa: shu gapiruvchining barcha jumlalari `into` ga o'tadi."""
         src = self.get_object()
         try:
             dst = self.get_queryset().get(pk=int(request.data.get("into")), recording_id=src.recording_id)
@@ -553,8 +535,6 @@ class VoiceProfileViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, mixins
         return VoiceProfile.objects.filter(owner=self.request.user).select_related("source_recording")
 
 
-# ------------------------------------------------------------------ React SPA
-
 def spa_index(request, *args, **kwargs):
     index = Path(settings.FRONTEND_DIST) / "index.html"
     if not index.exists():
@@ -566,8 +546,6 @@ def spa_index(request, *args, **kwargs):
     return resp
 
 
-# ------------------------------------------------------------------ jonli rejim
-
 def _live_payload(sess: LiveSession) -> dict:
     return {
         "id": sess.pk, "status": sess.status, "language": sess.language,
@@ -577,8 +555,6 @@ def _live_payload(sess: LiveSession) -> dict:
 
 
 class RawAudioParser(BaseParser):
-    """Jonli rejim PCM bo'laklari (application/octet-stream). Busiz DRF CSRF tekshiruvi paytida
-    request.POST ni o'qiydi va noma'lum Content-Type uchun 415 qaytaradi."""
 
     media_type = "application/octet-stream"
 
@@ -587,8 +563,6 @@ class RawAudioParser(BaseParser):
 
 
 class LiveSessionViewSet(viewsets.ViewSet):
-    """Jonli rejim: POST /api/live/ — boshlash; POST /api/live/{id}/audio/?offset=N — PCM bo'lak (16 kHz, int16);
-    GET /api/live/{id}/ — matn; POST /api/live/{id}/finish/ — yakunlash."""
 
     def _get(self, request, pk):
         qs = LiveSession.objects.all()
@@ -613,7 +587,6 @@ class LiveSessionViewSet(viewsets.ViewSet):
 
     @action(detail=True, methods=["post"], parser_classes=[RawAudioParser])
     def audio(self, request, pk=None):
-        """Bo'laklar tartib bilan keladi; `offset` — shu bo'lak boshining bayt o'rni (takror yuborish xavfsiz)."""
         sess = self._get(request, pk)
         if sess.status != LiveSession.Status.ACTIVE:
             return Response({"detail": "Sessiya yakunlangan."}, status=status.HTTP_409_CONFLICT)
@@ -627,7 +600,7 @@ class LiveSessionViewSet(viewsets.ViewSet):
         with transaction.atomic():
             sess = LiveSession.objects.select_for_update().get(pk=sess.pk)
             size = sess.audio_bytes
-            if offset >= 0 and offset + len(data) <= size:  # allaqachon qabul qilingan (qayta yuborish)
+            if offset >= 0 and offset + len(data) <= size:
                 return Response({"size": size})
             if offset >= 0 and offset != size:
                 return Response({"detail": "Bo'lak tartibi buzildi.", "size": size}, status=status.HTTP_409_CONFLICT)

@@ -1,7 +1,3 @@
-"""Ovoz izi (speaker embedding): tanish ovozlarni eslab qolish va keyingi majlislarda tanish.
-
-Diarizatsiya bilan bir xil ERes2Net modeli ishlatiladi. Izlar L2-normallangan, o'xshashlik — kosinus.
-"""
 from __future__ import annotations
 
 import threading
@@ -9,9 +5,9 @@ import threading
 import numpy as np
 
 SR = 16000
-MAX_SECONDS = 90          # bitta ovoz uchun ko'pi bilan shuncha nutq olinadi
-MIN_SECONDS = 4           # bundan kam nutq bo'lsa, iz ishonchsiz
-MATCH_THRESHOLD = 0.62    # demo va test yozuvlarida kalibrlangan (README'ga qarang)
+MAX_SECONDS = 90
+MIN_SECONDS = 4
+MATCH_THRESHOLD = 0.62
 
 _lock = threading.Lock()
 _extractor = None
@@ -32,9 +28,8 @@ def get_extractor(model_path: str, threads: int = 2):
 
 def collect(audio: np.ndarray, spans: list[tuple[float, float]], max_seconds: float = MAX_SECONDS,
             min_seg: float = 0.8) -> np.ndarray:
-    """Berilgan vaqt oraliqlaridagi audioni birlashtiradi (eng uzun bo'laklardan boshlab)."""
     parts, total = [], 0.0
-    for s, e in sorted(spans, key=lambda x: x[0] - x[1]):  # uzunidan qisqasiga
+    for s, e in sorted(spans, key=lambda x: x[0] - x[1]):
         if e - s < min_seg:
             continue
         a, b = int(s * SR), int(e * SR)
@@ -62,7 +57,6 @@ def similarity(a, b) -> float:
 
 
 def best_match(emb, profiles) -> tuple[object | None, float]:
-    """profiles: [(obj, embedding)] — eng o'xshash profil va o'xshashlik."""
     best, score = None, -1.0
     for obj, pe in profiles:
         s = similarity(emb, pe)

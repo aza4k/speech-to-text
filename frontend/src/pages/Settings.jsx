@@ -1,27 +1,29 @@
-import { useState } from "react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, Fingerprint, KeyRound, LogOut, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { useApp } from "../App.jsx";
-import { api, fmtDate, getPrefs, LANG_LABELS, setPrefs } from "../api.js";
+import { api, fmtDate, getLangLabels, getPrefs, setPrefs } from "../api.js";
 import { Switch } from "../components/ui.jsx";
+import { useI18n } from "../i18n.jsx";
 
 function Saved({ show }) {
+  const { t } = useI18n();
   return show ? (
     <span className="saved-tag">
-      <Check size={15} /> Saqlandi
+      <Check size={15} /> {t("common.saved")}
     </span>
   ) : null;
 }
 
 export default function Settings() {
   const { user, setUser, notify } = useApp();
+  const { t } = useI18n();
   return (
     <main className="page">
       <div className="page-head">
         <div>
-          <h1>Sozlamalar</h1>
-          <p>Profil, xavfsizlik va ish jarayoni uchun standart qiymatlar.</p>
+          <h1>{t("settings.title")}</h1>
+          <p>{t("settings.sub")}</p>
         </div>
       </div>
       <div className="settings-grid">
@@ -36,6 +38,7 @@ export default function Settings() {
 }
 
 function Profile({ user, setUser }) {
+  const { t } = useI18n();
   const [first, setFirst] = useState(user.first_name || "");
   const [last, setLast] = useState(user.last_name || "");
   const [saved, setSaved] = useState(false);
@@ -54,28 +57,28 @@ function Profile({ user, setUser }) {
   return (
     <form className="card card-pad" onSubmit={save}>
       <div className="card-title">
-        <UserRound size={17} /> Profil
+        <UserRound size={17} /> {t("settings.profile")}
       </div>
       <p className="muted small" style={{ marginBottom: 16 }}>
-        Ism bosh sahifada va bayonnomada kotib sifatida ko'rinadi.
+        {t("settings.profileDesc")}
       </p>
       <div className="grid-2">
         <label className="field">
-          <span>Ism</span>
+          <span>{t("settings.firstName")}</span>
           <input className="input" value={first} onChange={(e) => setFirst(e.target.value)} />
         </label>
         <label className="field">
-          <span>Familiya</span>
+          <span>{t("settings.lastName")}</span>
           <input className="input" value={last} onChange={(e) => setLast(e.target.value)} />
         </label>
       </div>
       <label className="field" style={{ marginTop: 14 }}>
-        <span>Login</span>
+        <span>{t("settings.login")}</span>
         <input className="input" value={user.username} disabled />
       </label>
       {err && <div className="form-error" style={{ marginTop: 10 }}>{err}</div>}
       <div className="row" style={{ marginTop: 18 }}>
-        <button className="btn btn-dark btn-sm">Saqlash</button>
+        <button className="btn btn-dark btn-sm">{t("common.save")}</button>
         <Saved show={saved} />
       </div>
     </form>
@@ -83,6 +86,7 @@ function Profile({ user, setUser }) {
 }
 
 function Password({ notify }) {
+  const { t } = useI18n();
   const [form, setForm] = useState({ old_password: "", new_password: "", repeat: "" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,13 +94,13 @@ function Password({ notify }) {
   const save = async (e) => {
     e.preventDefault();
     setErr("");
-    if (form.new_password !== form.repeat) return setErr("Yangi parollar bir xil emas.");
-    if (form.new_password.length < 8) return setErr("Yangi parol kamida 8 belgidan iborat bo'lsin.");
+    if (form.new_password !== form.repeat) return setErr(t("settings.pwMismatch"));
+    if (form.new_password.length < 8) return setErr(t("settings.pwShort"));
     setBusy(true);
     try {
       await api("/api/auth/password/", { method: "POST", body: { old_password: form.old_password, new_password: form.new_password } });
       setForm({ old_password: "", new_password: "", repeat: "" });
-      notify("Parol o'zgartirildi");
+      notify(t("settings.pwChanged"));
     } catch (ex) {
       setErr(ex.message);
     } finally {
@@ -106,36 +110,38 @@ function Password({ notify }) {
   return (
     <form className="card card-pad" onSubmit={save}>
       <div className="card-title">
-        <KeyRound size={17} /> Parolni o'zgartirish
+        <KeyRound size={17} /> {t("settings.pwTitle")}
       </div>
       <p className="muted small" style={{ marginBottom: 16 }}>
-        Kamida 8 belgi. Boshqa xizmatlarda ishlatmagan parolni tanlang.
+        {t("settings.pwDesc")}
       </p>
       <div className="stack">
         <label className="field">
-          <span>Joriy parol</span>
+          <span>{t("settings.pwOld")}</span>
           <input className="input" type="password" value={form.old_password} onChange={set("old_password")} autoComplete="current-password" />
         </label>
         <div className="grid-2">
           <label className="field">
-            <span>Yangi parol</span>
+            <span>{t("settings.pwNew")}</span>
             <input className="input" type="password" value={form.new_password} onChange={set("new_password")} autoComplete="new-password" />
           </label>
           <label className="field">
-            <span>Takrorlang</span>
+            <span>{t("settings.pwRepeat")}</span>
             <input className="input" type="password" value={form.repeat} onChange={set("repeat")} autoComplete="new-password" />
           </label>
         </div>
       </div>
       {err && <div className="form-error" style={{ marginTop: 10 }}>{err}</div>}
       <button className="btn btn-dark btn-sm" style={{ marginTop: 18 }} disabled={busy || !form.old_password || !form.new_password}>
-        Parolni yangilash
+        {t("settings.pwUpdate")}
       </button>
     </form>
   );
 }
 
 function Defaults() {
+  const { lang, t } = useI18n();
+  const langLabels = getLangLabels(lang);
   const [prefs, setP] = useState(getPrefs);
   const [saved, setSaved] = useState(false);
   const update = (patch) => {
@@ -146,19 +152,19 @@ function Defaults() {
   return (
     <section className="card card-pad">
       <div className="card-title">
-        <SlidersHorizontal size={17} /> Standart qiymatlar
+        <SlidersHorizontal size={17} /> {t("settings.defaults")}
         <span style={{ marginLeft: "auto" }}>
           <Saved show={saved} />
         </span>
       </div>
       <p className="muted small" style={{ marginBottom: 16 }}>
-        Yangi yozuv yuklaganda yoki yozib olganda avtomatik tanlanadi.
+        {t("settings.defaultsDesc")}
       </p>
       <div className="grid-2">
         <label className="field">
-          <span>Majlis tili</span>
+          <span>{t("meta.lang")}</span>
           <select className="select" value={prefs.language} onChange={(e) => update({ language: e.target.value })}>
-            {Object.entries(LANG_LABELS).map(([k, v]) => (
+            {Object.entries(langLabels).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
               </option>
@@ -166,13 +172,13 @@ function Defaults() {
           </select>
         </label>
         <label className="field">
-          <span>Gapiruvchilar soni</span>
+          <span>{t("meta.speakers")}</span>
           <input
             className="input"
             type="number"
             min="1"
             max="12"
-            placeholder="Avtomatik"
+            placeholder={t("common.auto")}
             value={prefs.numSpeakers}
             onChange={(e) => update({ numSpeakers: e.target.value })}
           />
@@ -181,8 +187,8 @@ function Defaults() {
       <div style={{ marginTop: 12 }}>
         <div className="toggle-row" onClick={() => update({ follow: !prefs.follow })}>
           <div>
-            <b>Ijroni kuzatish</b>
-            <span>Audio ijro etilganda faol jumla ekran markazida turadi</span>
+            <b>{t("settings.followTitle")}</b>
+            <span>{t("settings.followDesc")}</span>
           </div>
           <Switch on={prefs.follow} dark />
         </div>
@@ -192,6 +198,7 @@ function Defaults() {
 }
 
 function Session({ user, setUser }) {
+  const { t } = useI18n();
   const logout = async () => {
     try {
       await api("/api/auth/logout/", { method: "POST" });
@@ -202,25 +209,26 @@ function Session({ user, setUser }) {
   return (
     <section className="card card-pad">
       <div className="card-title">
-        <LogOut size={17} /> Sessiya
+        <LogOut size={17} /> {t("settings.session")}
       </div>
       <p className="muted small" style={{ marginBottom: 16 }}>
-        Umumiy kompyuterda ishlaganda ishni tugatgach tizimdan chiqing. Sessiya 12 soatdan keyin avtomatik yopiladi.
+        {t("settings.sessionDesc")}
       </p>
       <dl className="kv" style={{ marginBottom: 18 }}>
-        <dt>Foydalanuvchi</dt>
+        <dt>{t("settings.user")}</dt>
         <dd>{user.full_name}</dd>
-        <dt>Huquq</dt>
-        <dd>{user.is_staff ? "Administrator" : "Kotib"}</dd>
+        <dt>{t("settings.role")}</dt>
+        <dd>{user.is_staff ? t("settings.roleAdmin") : t("settings.roleUser")}</dd>
       </dl>
       <button className="btn btn-light btn-sm btn-danger" onClick={logout}>
-        <LogOut size={15} /> Tizimdan chiqish
+        <LogOut size={15} /> {t("settings.logout")}
       </button>
     </section>
   );
 }
 
 function Voices({ notify }) {
+  const { lang, t } = useI18n();
   const [items, setItems] = useState(null);
   const load = () => api("/api/voices/").then(setItems, () => setItems([]));
   useEffect(() => {
@@ -236,24 +244,23 @@ function Voices({ notify }) {
     }
   };
   const remove = async (v) => {
-    if (!confirm(`«${v.name}» ovozi o'chirilsinmi? Keyingi majlislarda u avtomatik tanilmaydi.`)) return;
+    if (!confirm(t("settings.confirmVoiceDel", { name: v.name }))) return;
     await api(`/api/voices/${v.id}/`, { method: "DELETE" });
-    notify("Ovoz o'chirildi");
+    notify(t("settings.voiceDeleted"));
     load();
   };
   return (
     <section className="card card-pad" style={{ gridColumn: "1 / -1" }}>
       <div className="card-title">
-        <Fingerprint size={17} /> Tanish ovozlar
+        <Fingerprint size={17} /> {t("settings.voices")}
       </div>
       <p className="muted small" style={{ marginBottom: 14 }}>
-        Raislik qiluvchi, kotib yoki doimiy ishtirokchilar ovozini bir marta eslab qoling — yangi majlislarda tizim ularni o'zi nomlaydi.
-        Ovozni eslab qolish uchun ish oynasidagi «Ishtirokchilar» ro'yxatida <Fingerprint size={12} style={{ display: "inline", verticalAlign: "-2px" }} /> tugmasini bosing.
+        {t("settings.voicesDesc")}
       </p>
       {items === null ? (
         <span className="spinner" />
       ) : items.length === 0 ? (
-        <p className="muted small">Hali eslab qolingan ovoz yo'q.</p>
+        <p className="muted small">{t("settings.voicesEmpty")}</p>
       ) : (
         <div className="voice-list">
           {items.map((v) => (
@@ -262,9 +269,9 @@ function Voices({ notify }) {
                 <Fingerprint size={18} />
               </span>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <input className="input" defaultValue={v.name} onBlur={(e) => rename(v, e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} aria-label="Ovoz nomi" />
+                <input className="input" defaultValue={v.name} onBlur={(e) => rename(v, e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} aria-label={t("settings.voiceNameAria")} />
                 <div className="muted xs" style={{ marginTop: 4 }}>
-                  {Math.round(v.seconds)} s nutq asosida · {fmtDate(v.created_at)}
+                  {t("settings.voiceBased", { sec: Math.round(v.seconds), date: fmtDate(v.created_at, lang) })}
                   {v.source_recording && (
                     <>
                       {" · "}
@@ -275,7 +282,7 @@ function Voices({ notify }) {
                   )}
                 </div>
               </div>
-              <button className="tool" onClick={() => remove(v)} aria-label="O'chirish" title="O'chirish">
+              <button className="tool" onClick={() => remove(v)} aria-label={t("common.delete")} title={t("common.delete")}>
                 <Trash2 size={16} />
               </button>
             </div>

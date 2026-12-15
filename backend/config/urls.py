@@ -23,6 +23,5 @@ urlpatterns = [
     path("api/stats/", views.stats),
     path("api/search/", views.global_search),
     path("api/", include(router.urls)),
-    # Qolgan barcha yo'llar — React ilovasi (client-side routing)
     re_path(r"^(?!api(?:/|$)|admin(?:/|$)|static/|assets/).*$", views.spa_index),
 ]

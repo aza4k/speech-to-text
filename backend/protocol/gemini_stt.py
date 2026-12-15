@@ -1,11 +1,3 @@
-"""Google Gemini orqali nutqni matnga aylantirish (o'zbek tili va ko'p gapiruvchi uchun).
-
-1-bosqich: `gemini-3.5-transcribe` (`uz-UZ`, `diarization_mode="speaker"`, so'z vaqtlari)
-           asl audioda (15 MB gacha inline, kattaroq bo'lsa Files API) matn va gapiruvchilarni
-           bir so'rovda aniqlaydi.
-2-bosqich: `gemini-4-hydrogen` audioni ~6 daqiqalik oynalarda parallel eshitib, o'zbekcha imlo,
-           ishtirokchi ismlari va yuridik atamalarni tuzatadi (structured JSON).
-"""
 from __future__ import annotations
 
 import base64
@@ -81,7 +73,6 @@ class GWord:
 
 
 def cyrillic_to_uzbek_latin(text: str) -> str:
-    """Kirill yozuvidagi o'zbekcha so'zlarni lotin yozuviga o'giradi."""
     if not text or not _CYR.search(text):
         return text
     out: list[str] = []
@@ -104,7 +95,6 @@ def cyrillic_to_uzbek_latin(text: str) -> str:
 
 
 def has_foreign_script(text: str) -> bool:
-    """Lotin va kirilldan boshqa alifbo (bengal, telugu, grek, arab va h.k.) bor-yo'qligini tekshiradi."""
     for ch in text or "":
         if not ch.isalpha():
             continue
@@ -117,14 +107,12 @@ def has_foreign_script(text: str) -> bool:
 
 
 def fix_punctuation_spacing(text: str) -> str:
-    """Tinish belgisidan keyin qolib ketgan bo'shliqni qo'shadi ('tayyormisiz?yaxshi.' -> '...miz? Yaxshi.')."""
     if not text:
         return ""
     return _PUNCT_SPACE.sub(lambda m: f"{m.group(1)} {m.group(2).upper()}", text)
 
 
 def sanitize_text(text: str, *, uz_only: bool = False) -> str:
-    """Chet alifbo tokenlarini olib tashlaydi, tinish bo'shliqlarini va kerak bo'lsa lotin alifbosini tuzatadi."""
     tokens = [tok for tok in (text or "").split() if not has_foreign_script(tok)]
     cleaned = fix_punctuation_spacing(" ".join(tokens))
     if uz_only:
@@ -133,7 +121,6 @@ def sanitize_text(text: str, *, uz_only: bool = False) -> str:
 
 
 def sanitize_bilingual_text(text: str, *, forced_lang: str | None = None) -> str:
-    """O'zbek (lotin) va rus (kirill) tillarini buzmasdan matnni tozalaydi."""
     tokens = [tok for tok in (text or "").split() if not has_foreign_script(tok)]
     cleaned = fix_punctuation_spacing(" ".join(tokens)).strip()
     if not cleaned:
@@ -142,14 +129,12 @@ def sanitize_bilingual_text(text: str, *, forced_lang: str | None = None) -> str
         return cleaned
     if forced_lang == "uz":
         return cyrillic_to_uzbek_latin(cleaned)
-    # Avto rejimda: agar jumla o'zbekcha bo'lsa (lotin yoki ў/қ/ғ/ҳ bo'lsa) — lotinga o'giramiz, ruscha kirillga tegmaymiz
     if detect_script_lang(cleaned) == "uz" and _CYR.search(cleaned):
         return cyrillic_to_uzbek_latin(cleaned)
     return cleaned
 
 
 def normalize_audio(clip: np.ndarray) -> np.ndarray:
-    """Past ovozli yozuvlarni klipingsiz me'yorga keltiradi."""
     if clip.size == 0:
         return clip
     peak = float(np.max(np.abs(clip)))
@@ -159,7 +144,6 @@ def normalize_audio(clip: np.ndarray) -> np.ndarray:
 
 
 def float32_to_wav_bytes(clip: np.ndarray, sr: int = SR) -> bytes:
-    """Mono float32 [-1, 1] signalni xotira ichida 16-bit PCM WAV baytlariga o'giradi."""
     pcm16 = (np.clip(clip, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
@@ -171,7 +155,6 @@ def float32_to_wav_bytes(clip: np.ndarray, sr: int = SR) -> bytes:
 
 
 def encode_audio_inline(clip: np.ndarray, sr: int = SR) -> tuple[str, str]:
-    """Inline yuborish uchun (base64, mime_type). 45 s dan uzun audioni 128k MP3 ga siqadi."""
     if len(clip) > 45 * sr:
         try:
             proc = subprocess.run(
@@ -189,7 +172,6 @@ def encode_audio_inline(clip: np.ndarray, sr: int = SR) -> tuple[str, str]:
 
 
 def encode_source_or_clip(clip: np.ndarray, audio_path: Path | None = None, sr: int = SR) -> tuple[str, str]:
-    """Asl audio fayl <= 15 MB va qo'llab-quvvatlanadigan formatda bo'lsa, qayta siqmasdan yuboradi."""
     if audio_path:
         p = Path(audio_path)
         mime = _MIME_BY_EXT.get(p.suffix.lower())
@@ -201,7 +183,6 @@ def encode_source_or_clip(clip: np.ndarray, audio_path: Path | None = None, sr: 
 def prepare_audio_input(
     client, clip: np.ndarray, audio_path: Path | None = None, sr: int = SR,
 ) -> tuple[dict, str | None]:
-    """Asl audioni inline (<= 15 MB) yoki Files API (> 15 MB) orqali tayyorlaydi."""
     if audio_path:
         p = Path(audio_path)
         mime = _MIME_BY_EXT.get(p.suffix.lower())
@@ -218,7 +199,6 @@ def prepare_audio_input(
 
 
 def parse_offset(val) -> float:
-    """'1.600s' / '5s' / float qiymatni soniyalarga aylantiradi."""
     if val is None:
         return 0.0
     if isinstance(val, (int, float)):
@@ -233,7 +213,6 @@ def parse_offset(val) -> float:
 
 
 def parse_speaker_id(val) -> int | None:
-    """'spk:0' / 'spk_1' / 0 qiymatidan gapiruvchi raqamini oladi."""
     if val is None:
         return None
     if isinstance(val, int):
@@ -243,7 +222,6 @@ def parse_speaker_id(val) -> int | None:
 
 
 def detect_script_lang(text: str, forced: str | None = None) -> str:
-    """Matn yozuviga qarab 'uz' yoki 'ru' qaytaradi (majburiy til bo'lmasa)."""
     if forced in stt.LANGS:
         return forced
     letters = [c for c in (text or "") if c.isalpha()]
@@ -257,7 +235,6 @@ def detect_script_lang(text: str, forced: str | None = None) -> str:
 
 
 def extract_word_annotations(response) -> list[GWord]:
-    """Interactions javobidan `word_info` annotatsiyalarini GWord ro'yxatiga o'giradi."""
     out: list[GWord] = []
     for step in getattr(response, "steps", None) or []:
         for content in getattr(step, "content", None) or []:
@@ -275,7 +252,6 @@ def extract_word_annotations(response) -> list[GWord]:
 
 
 def proportional_words(text: str, duration: float, speaker: int | None = None) -> list[GWord]:
-    """So'z vaqtlari kelmasa, matnni bo'lak uzunligi bo'ylab proporsional taqsimlaydi."""
     tokens = [t for t in (text or "").split() if t]
     if not tokens:
         return []
@@ -293,7 +269,6 @@ def proportional_words(text: str, duration: float, speaker: int | None = None) -
 
 def plan_windows(chunks: list[tuple[float, float, int]], duration: float,
                  max_window: float = 24 * 60.0) -> list[tuple[float, float]]:
-    """Audioni kontekstni yo'qotmaslik uchun kam sonli katta oynalarga bo'ladi (24 daqiqagacha = 1 oyna)."""
     if duration <= 0:
         return []
     if duration <= max_window:
@@ -317,7 +292,6 @@ def plan_windows(chunks: list[tuple[float, float, int]], duration: float,
 
 
 def assign_speaker(mid: float, chunks: list[tuple[float, float, int]], prev_spk: int | None) -> int:
-    """So'z o'rta vaqti bo'yicha diarizatsiyadan gapiruvchi ID sini topadi."""
     if not chunks:
         return 0 if prev_spk is None else prev_spk
     best_inside = None
@@ -344,7 +318,6 @@ def assign_speaker(mid: float, chunks: list[tuple[float, float, int]], prev_spk:
 
 
 def effective_lang_codes(cfg: dict) -> tuple[list[str], str | None]:
-    """Foydalanuvchi/muhit sozlamasiga ko'ra BCP-47 tillar va majburiy til kodini qaytaradi (hech qachon [])."""
     g_lang = (cfg.get("gemini_lang") or "").strip().lower()
     if g_lang in _LANG_MAP:
         return _LANG_MAP[g_lang], g_lang
@@ -391,7 +364,6 @@ def transcribe_clip(
     audio_path: Path | None = None,
     diarize: bool = False,
 ) -> tuple[list[GWord], str]:
-    """Bitta audio bo'lakni (yoki oynani) Gemini Transcribe orqali matnga aylantiradi."""
     if clip.size < int(0.1 * SR):
         return [], (forced_lang if forced_lang in stt.LANGS else "uz")
 
@@ -422,7 +394,7 @@ def transcribe_clip(
         if uploaded_name and hasattr(client, "files"):
             try:
                 client.files.delete(name=uploaded_name)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     dur = len(clip) / SR
@@ -454,7 +426,6 @@ def transcribe_clip(
 
 
 def smooth_speaker_glitches(words: list[GWord]) -> None:
-    """Bir so'zlik zich sakrashni (dur < 0.35 s, ikki tomonda gap < 0.15 s) qo'shni gapiruvchiga tekislaydi."""
     for i in range(1, len(words) - 1):
         prev_w, cur_w, next_w = words[i - 1], words[i], words[i + 1]
         if prev_w.speaker is None or cur_w.speaker is None or next_w.speaker is None:
@@ -470,7 +441,6 @@ def smooth_speaker_glitches(words: list[GWord]) -> None:
 def _reconcile_window_speakers(
     audio: np.ndarray, windows_words: list[list[GWord]], emb_model: str | None,
 ) -> list[GWord]:
-    """24 daqiqadan uzun audiolarda keyingi oynalar gapiruvchilarini ovoz izi bo'yicha birlashtiradi."""
     if len(windows_words) == 1:
         return windows_words[0]
 
@@ -488,7 +458,7 @@ def _reconcile_window_speakers(
                 emb = voice.embed(emb_model, voice.collect(audio, spans, min_seg=0.35), min_seconds=1.2)
                 if emb:
                     out[spk] = emb
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         return out
 
@@ -534,7 +504,6 @@ _LANG_DETECT_SCHEMA = {
 
 
 def detect_audio_language(audio: np.ndarray, cfg: dict) -> str:
-    """Avto rejimda audio sof o'zbek ('uz'), sof rus ('ru') yoki aralash ('mixed') ekanini tez aniqlaydi."""
     if audio.size < SR:
         return "mixed"
     duration = len(audio) / SR
@@ -576,7 +545,7 @@ def detect_audio_language(audio: np.ndarray, cfg: dict) -> str:
         if lang in ("uz", "ru", "mixed"):
             log.info("Oldindan til aniqlandi (avto): %s", lang)
             return lang
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.warning("Oldindan til aniqlash o'tkazib yuborildi: %s", exc)
     return "mixed"
 
@@ -606,7 +575,6 @@ def _recover_opening_speech(
     emb_model: str | None,
     embed_fn=None,
 ) -> list[GWord]:
-    """Agar birinchi nutq >= 5.0 s dan boshlansa va boshida nutq energiyasi bo'lsa, kirish gaplarini tiklaydi."""
     if not all_gwords:
         return all_gwords
     first_s = all_gwords[0].s
@@ -627,7 +595,6 @@ def _recover_opening_speech(
         if not recovered:
             return all_gwords
 
-        # Gapiruvchi ID larini asosiy matn gapiruvchilari bilan ovoz izi bo'yicha moslashtiramiz
         next_id = max((w.speaker for w in all_gwords if w.speaker is not None), default=-1) + 1
         main_by_spk: dict[int, list[tuple[float, float]]] = {}
         for w in all_gwords:
@@ -654,7 +621,7 @@ def _recover_opening_speech(
                     emb = _get_emb(spans)
                     if emb:
                         main_embs[mspk] = emb
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
 
         mapping: dict[int, int] = {}
@@ -663,7 +630,7 @@ def _recover_opening_speech(
             for hspk, spans in sorted(head_by_spk.items()):
                 try:
                     hemb = _get_emb(spans)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     hemb = None
                 best_m, best_sim = None, 0.0
                 if hemb:
@@ -689,13 +656,12 @@ def _recover_opening_speech(
 
         log.info("Kirish qismi tiklandi (0..%.1f s): %d so'z", first_s, len(recovered))
         return recovered + all_gwords
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.warning("Kirish qismini tiklash o'tkazib yuborildi: %s", exc)
         return all_gwords
 
 
 def transcribe_with_diarization(audio: np.ndarray, cfg: dict, progress):
-    """Gemini'ning o'z diarizatsiyasi + so'z vaqtlari bilan audioni matnga aylantiradi."""
     from .pipeline import Word
 
     client = cfg.get("gemini_client") or _make_client(cfg.get("gemini_api_key", ""), "v1beta")
@@ -742,7 +708,6 @@ def transcribe_with_diarization(audio: np.ndarray, cfg: dict, progress):
             cur_spk = gw.speaker
         words.append(Word(w=gw.w, s=gw.s, e=gw.e, speaker=cur_spk, p=gw.p))
 
-    # Har bir uzluksiz gapiruvchi oralig'i uchun til segmentlari
     chunk_langs: list[tuple[float, float, str]] = []
     totals: dict[str, float] = {}
     run_s, run_e, run_spk, run_txt = words[0].s, words[0].e, words[0].speaker, [words[0].w]
@@ -765,7 +730,6 @@ def transcribe_with_diarization(audio: np.ndarray, cfg: dict, progress):
 
 
 def transcribe_full_audio(audio: np.ndarray, cfg: dict) -> tuple[list[GWord], str]:
-    """Butun audioni (<= 24 daqiqa) diarizatsiya bilan parallel dekodlaydi."""
     client = cfg.get("gemini_client") or _make_client(cfg.get("gemini_api_key", ""), "v1beta")
     model = cfg.get("gemini_model") or "gemini-3.5-transcribe"
     mode = cfg.get("gemini_mode") or "verbatim"
@@ -780,7 +744,6 @@ def transcribe_full_audio(audio: np.ndarray, cfg: dict) -> tuple[list[GWord], st
 def align_words_to_chunks(
     dwords: list[GWord], chunks: list[tuple[float, float, int]], cfg: dict,
 ) -> tuple[list, list[tuple[float, float, str]], str]:
-    """So'zlarni lokal diarizatsiya bo'laklariga bog'lab, Word ro'yxati va tillarni qaytaradi."""
     from .pipeline import Word
 
     _, forced_lang = effective_lang_codes(cfg)
@@ -805,7 +768,6 @@ def align_words_to_chunks(
 
 
 def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]], cfg: dict, progress):
-    """To'liq audioni katta oynalarda Gemini'da dekodlab, so'zlarni lokal gapiruvchilarga bog'laydi."""
     client = cfg.get("gemini_client") or _make_client(cfg.get("gemini_api_key", ""), "v1beta")
     model = cfg.get("gemini_model") or "gemini-3.5-transcribe"
     mode = cfg.get("gemini_mode") or "verbatim"
@@ -834,7 +796,6 @@ def transcribe_chunks(audio: np.ndarray, chunks: list[tuple[float, float, int]],
 
 
 def plan_refine_batches(utts: list, max_seconds: float = 360.0, max_utts: int = 45) -> list[tuple[int, list]]:
-    """Jumlalarni 6 daqiqalik (yoki 45 jumlalik) audio oynalarga ajratadi."""
     batches: list[tuple[int, list]] = []
     cur: list = []
     cur_start = 0
@@ -953,7 +914,6 @@ def _refine_batch(
 
 
 def refine_utterances(audio: np.ndarray, utts: list, cfg: dict, progress) -> None:
-    """2-bosqich: audioni 6 daqiqalik oynalarda eshitib o'zbek/rus imlo va ismlarni tuzatadi."""
     from .pipeline import Word
 
     if not utts:
@@ -995,7 +955,7 @@ def refine_utterances(audio: np.ndarray, utts: list, cfg: dict, progress) -> Non
                 ]
                 for fut in futs:
                     results.extend(fut.result())
-    except Exception as exc:  # noqa: BLE001 — xom natija saqlanadi
+    except Exception as exc:
         log.warning("Imlo tuzatish (2-bosqich) o'tkazib yuborildi: %s", exc)
         return
 
