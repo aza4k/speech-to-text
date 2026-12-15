@@ -10,9 +10,11 @@ from django.utils import timezone
 STAGE_LABELS = {
     "playback": "Audio tayyorlash",
     "load_audio": "Audioni o'qish",
+    "lang_detect": "Tilni aniqlash",
     "diarize": "Gapiruvchilarni ajratish",
     "transcribe": "Nutqni tanish",
     "transcribe_diarize": "Nutq va gapiruvchilar",
+    "verify_speakers": "Gapiruvchilarni tekshirish",
     "refine": "Imlo va tahrir",
     "voices": "Ovoz izlari",
     "save": "Bazaga saqlash",

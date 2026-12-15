@@ -408,6 +408,153 @@ def relabel(utts: list[Utt]) -> list[int]:
     return list(range(len(mapping)))
 
 
+def _split_utt_sentences(u: Utt) -> list[list[Word]]:
+    """Jumlani tinish belgisi (.?!…) bo'yicha gaplarga ajratadi."""
+    sents: list[list[Word]] = []
+    cur: list[Word] = []
+    for w in u.words:
+        cur.append(w)
+        core = w.w.strip().rstrip("\"»)")
+        if core.endswith(SENT_END):
+            sents.append(cur)
+            cur = []
+    if cur:
+        sents.append(cur)
+    return sents
+
+
+def verify_speaker_boundaries(audio: np.ndarray, utts: list[Utt], cfg: dict) -> list[Utt]:
+    """ERes2Net ovoz izi bo'yicha savol-javob chegaralarini va bir odam klasterlarini tekshiradi."""
+    embed_fn = cfg.get("embed_fn")
+    emb_model = cfg.get("emb_model")
+    if (not embed_fn and not emb_model) or len(utts) < 2:
+        return utts
+
+    from . import voice
+
+    def _embed(spans: list[tuple[float, float]], min_seconds: float = 1.5) -> list[float] | None:
+        if embed_fn:
+            return embed_fn(spans)
+        return voice.embed(emb_model, voice.collect(audio, spans, min_seg=0.3), min_seconds=min_seconds)
+
+    # 1. Har bir gapiruvchi uchun ovoz etaloni (>= 3.0 s)
+    spans_by_spk: dict[int, list[tuple[float, float]]] = {}
+    for u in utts:
+        spans_by_spk.setdefault(u.speaker, []).append((u.start, u.end))
+
+    secs_by_spk = {spk: sum(max(0.0, e - s) for s, e in spans) for spk, spans in spans_by_spk.items()}
+    protos: dict[int, list[float]] = {}
+    for spk, spans in spans_by_spk.items():
+        if secs_by_spk[spk] < 3.0:
+            continue
+        try:
+            emb = _embed(spans, min_seconds=1.5)
+            if emb:
+                protos[spk] = emb
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not protos:
+        return utts
+
+    # 2. Konservativ klaster birlashtirish (bir odam ikkiga ajralgan bo'lsa: sim >= 0.74)
+    if not cfg.get("num_speakers") and len(protos) >= 2:
+        merged_clusters = 0
+        while len(protos) >= 2:
+            spks = sorted(protos)
+            best_pair, best_sim = None, -1.0
+            for i, a in enumerate(spks):
+                for b in spks[i + 1 :]:
+                    sim = voice.similarity(protos[a], protos[b])
+                    if sim > best_sim:
+                        best_sim = sim
+                        best_pair = (a, b)
+            if not best_pair or best_sim < 0.74:
+                break
+            a, b = best_pair
+            keep, drop = (a, b) if secs_by_spk[a] >= secs_by_spk[b] else (b, a)
+            for u in utts:
+                if u.speaker == drop:
+                    u.speaker = keep
+                    for w in u.words:
+                        w.speaker = keep
+            spans_by_spk[keep].extend(spans_by_spk.pop(drop, []))
+            secs_by_spk[keep] += secs_by_spk.pop(drop, 0.0)
+            protos.pop(drop, None)
+            merged_clusters += 1
+            try:
+                new_emb = _embed(spans_by_spk[keep], min_seconds=1.5)
+                if new_emb:
+                    protos[keep] = new_emb
+            except Exception:  # noqa: BLE001
+                pass
+        if merged_clusters:
+            log.info("Ovoz izi bo'yicha %d ta bir xil gapiruvchi klasteri birlashtirildi", merged_clusters)
+
+    # 3. Gap darajasida qo'shni chegaralarni akustik tekshirish
+    reassigned_utts: list[Utt] = []
+    splits_or_fixes = 0
+    for i, u in enumerate(utts):
+        sents = _split_utt_sentences(u)
+        candidates = {u.speaker}
+        if i > 0:
+            candidates.add(utts[i - 1].speaker)
+        if i + 1 < len(utts):
+            candidates.add(utts[i + 1].speaker)
+        cand_protos = {spk: protos[spk] for spk in candidates if spk in protos}
+
+        if len(cand_protos) < 1:
+            reassigned_utts.append(u)
+            continue
+
+        seg_groups: list[tuple[int, list[Word]]] = []
+        for sw in sents:
+            s_start, s_end = sw[0].s, sw[-1].e
+            target_spk = u.speaker
+            if s_end - s_start >= 1.6 and len(protos) >= 2:
+                try:
+                    emb = _embed([(s_start, s_end)], min_seconds=0.8)
+                except Exception:  # noqa: BLE001
+                    emb = None
+                if emb:
+                    cur_sim = voice.similarity(emb, protos[u.speaker]) if u.speaker in protos else -1.0
+                    pool = protos if cur_sim < 0.45 else cand_protos
+                    best_spk = max(pool, key=lambda spk: voice.similarity(emb, pool[spk]))
+                    best_sim = voice.similarity(emb, pool[best_spk])
+                    if best_spk != u.speaker and best_sim >= 0.55 and (cur_sim < 0 or best_sim - cur_sim >= 0.18):
+                        target_spk = best_spk
+                        splits_or_fixes += 1
+            if seg_groups and seg_groups[-1][0] == target_spk:
+                seg_groups[-1][1].extend(sw)
+            else:
+                seg_groups.append((target_spk, list(sw)))
+
+        for spk, grp_words in seg_groups:
+            for w in grp_words:
+                w.speaker = spk
+            reassigned_utts.append(
+                Utt(speaker=spk, start=grp_words[0].s, end=grp_words[-1].e, words=grp_words, language=u.language),
+            )
+
+    if splits_or_fixes:
+        log.info("Ovoz izi bo'yicha %d ta savol-javob chegarasi tuzatildi", splits_or_fixes)
+
+    # 4. Bir xil gapiruvchining yaqin ketma-ket jumlalarini qayta birlashtirish
+    final_utts: list[Utt] = []
+    for u in reassigned_utts:
+        if (
+            final_utts
+            and final_utts[-1].speaker == u.speaker
+            and u.start - final_utts[-1].end <= 1.2
+            and u.end - final_utts[-1].start <= 25.0
+        ):
+            final_utts[-1].words.extend(u.words)
+            final_utts[-1].end = max(final_utts[-1].end, u.end)
+        else:
+            final_utts.append(u)
+    return final_utts
+
+
 def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineResult:
     timings: dict[str, float] = {}
     progress(2, "Audio tayyorlanmoqda")
@@ -416,6 +563,16 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
     timings["load_audio"] = round(time.monotonic() - t_load, 1)
     duration = len(audio) / SR
     cfg_run = dict(cfg, audio_path=Path(audio_path))
+
+    if cfg_run.get("stt_engine") == "gemini":
+        from . import gemini_stt
+
+        if gemini_stt.effective_lang_codes(cfg_run)[1] is None:
+            t_ld = time.monotonic()
+            detected_lang = gemini_stt.detect_audio_language(audio, cfg_run)
+            if detected_lang in ("uz", "ru"):
+                cfg_run["gemini_lang"] = detected_lang
+            timings["lang_detect"] = round(time.monotonic() - t_ld, 1)
 
     words = chunk_langs = lang = None
     if cfg_run.get("stt_engine") == "gemini" and cfg_run.get("gemini_mode", "verbatim") != "smart":
@@ -461,6 +618,10 @@ def run_pipeline(audio_path: Path, cfg: dict, progress: ProgressFn) -> PipelineR
     utts = group_utterances(words, chunk_langs, default_lang=lang)
     clean_punctuation(utts)
     utts = [u for u in utts if u.words]
+    if (cfg_run.get("emb_model") or cfg_run.get("embed_fn")) and len(utts) >= 2:
+        t_vb = time.monotonic()
+        utts = verify_speaker_boundaries(audio, utts, cfg_run)
+        timings["verify_speakers"] = round(time.monotonic() - t_vb, 1)
     if cfg_run.get("stt_engine") == "gemini" and cfg_run.get("gemini_refine") and utts:
         from . import gemini_stt
 

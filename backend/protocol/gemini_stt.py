@@ -524,6 +524,176 @@ def _reconcile_window_speakers(
     return combined
 
 
+_LANG_DETECT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "lang": {"type": "string", "enum": ["uz", "ru", "mixed"]},
+    },
+    "required": ["lang"],
+}
+
+
+def detect_audio_language(audio: np.ndarray, cfg: dict) -> str:
+    """Avto rejimda audio sof o'zbek ('uz'), sof rus ('ru') yoki aralash ('mixed') ekanini tez aniqlaydi."""
+    if audio.size < SR:
+        return "mixed"
+    duration = len(audio) / SR
+    if duration <= 45.0:
+        probe_clip = audio
+    else:
+        slices = []
+        win_sec = 14.0
+        for frac in (0.10, 0.50, 0.80):
+            s0 = int(max(0.0, min(duration - win_sec, duration * frac - win_sec / 2)) * SR)
+            s1 = int(min(len(audio), s0 + int(win_sec * SR)))
+            seg = audio[s0:s1]
+            if seg.size >= SR:
+                slices.append(seg)
+        probe_clip = np.concatenate(slices) if slices else audio[: int(42.0 * SR)]
+
+    try:
+        client = cfg.get("gemini_refine_client") or _make_client(cfg.get("gemini_api_key", ""), api_version=None)
+        model = cfg.get("gemini_refine_model") or "gemini-4-hydrogen"
+        b64, mime = encode_audio_inline(normalize_audio(probe_clip), SR)
+        prompt = (
+            "Audiodagi nutq tilini aniqlang. "
+            "Agar butun nutq asosan o'zbek tilida bo'lsa (faqat bir-ikki ruscha atama yoki F.I.Sh. qo'shilishi mumkin) — 'uz' qaytaring. "
+            "Agar butun nutq asosan rus tilida bo'lsa — 'ru' qaytaring. "
+            "Agar ikkala tilda ham sezilarli gaplar/jumlalar bo'lsa — 'mixed' qaytaring."
+        )
+        resp = client.interactions.create(
+            model=model,
+            input=[{"type": "text", "text": prompt}, {"type": "audio", "data": b64, "mime_type": mime}],
+            generation_config={"thinking_level": "low"},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _LANG_DETECT_SCHEMA,
+            },
+        )
+        data = json.loads(resp.output_text or "{}")
+        lang = (data.get("lang") or "").strip().lower()
+        if lang in ("uz", "ru", "mixed"):
+            log.info("Oldindan til aniqlandi (avto): %s", lang)
+            return lang
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Oldindan til aniqlash o'tkazib yuborildi: %s", exc)
+    return "mixed"
+
+
+def _has_active_speech(clip: np.ndarray, min_rms: float = 0.012, min_peak: float = 0.08) -> bool:
+    if clip.size < SR:
+        return False
+    for off in range(0, len(clip) - SR + 1, SR):
+        seg = clip[off : off + SR]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        peak = float(np.max(np.abs(seg)))
+        if rms >= min_rms and peak >= min_peak:
+            return True
+    return False
+
+
+def _recover_opening_speech(
+    audio: np.ndarray,
+    all_gwords: list[GWord],
+    client,
+    *,
+    model: str,
+    mode: str,
+    lang_codes: list[str],
+    forced_lang: str | None,
+    vocab: list[str] | None,
+    emb_model: str | None,
+    embed_fn=None,
+) -> list[GWord]:
+    """Agar birinchi nutq >= 5.0 s dan boshlansa va boshida nutq energiyasi bo'lsa, kirish gaplarini tiklaydi."""
+    if not all_gwords:
+        return all_gwords
+    first_s = all_gwords[0].s
+    if first_s < 5.0:
+        return all_gwords
+    prefix_end = int(max(0.0, first_s - 0.3) * SR)
+    if not _has_active_speech(audio[:prefix_end]):
+        return all_gwords
+
+    try:
+        duration = len(audio) / SR
+        head_clip = audio[: int(min(duration, first_s + 0.5) * SR)]
+        head_words, _ = transcribe_clip(
+            client, head_clip, model=model, mode=mode, lang_codes=lang_codes,
+            forced_lang=forced_lang, custom_vocabulary=vocab, audio_path=None, diarize=True,
+        )
+        recovered = [w for w in head_words if (w.s + w.e) / 2 < first_s - 0.15]
+        if not recovered:
+            return all_gwords
+
+        # Gapiruvchi ID larini asosiy matn gapiruvchilari bilan ovoz izi bo'yicha moslashtiramiz
+        next_id = max((w.speaker for w in all_gwords if w.speaker is not None), default=-1) + 1
+        main_by_spk: dict[int, list[tuple[float, float]]] = {}
+        for w in all_gwords:
+            if w.speaker is not None:
+                main_by_spk.setdefault(w.speaker, []).append((w.s, w.e))
+        head_by_spk: dict[int, list[tuple[float, float]]] = {}
+        for idx, w in enumerate(recovered):
+            spk = 0 if w.speaker is None else w.speaker
+            w.speaker = spk
+            head_by_spk.setdefault(spk, []).append((w.s, w.e))
+
+        def _get_emb(spans):
+            if embed_fn:
+                return embed_fn(spans)
+            if not emb_model:
+                return None
+            from . import voice
+            return voice.embed(emb_model, voice.collect(audio, spans, min_seg=0.25), min_seconds=0.8)
+
+        main_embs: dict[int, list[float]] = {}
+        if embed_fn or emb_model:
+            for mspk, spans in main_by_spk.items():
+                try:
+                    emb = _get_emb(spans)
+                    if emb:
+                        main_embs[mspk] = emb
+                except Exception:  # noqa: BLE001
+                    pass
+
+        mapping: dict[int, int] = {}
+        if main_embs:
+            from . import voice
+            for hspk, spans in sorted(head_by_spk.items()):
+                try:
+                    hemb = _get_emb(spans)
+                except Exception:  # noqa: BLE001
+                    hemb = None
+                best_m, best_sim = None, 0.0
+                if hemb:
+                    for mspk, memb in main_embs.items():
+                        sim = voice.similarity(hemb, memb)
+                        if sim > best_sim:
+                            best_sim = sim
+                            best_m = mspk
+                if best_m is not None and best_sim >= 0.58:
+                    mapping[hspk] = best_m
+                else:
+                    mapping[hspk] = next_id
+                    if hemb:
+                        main_embs[next_id] = hemb
+                    next_id += 1
+        else:
+            for hspk in sorted(head_by_spk):
+                mapping[hspk] = next_id
+                next_id += 1
+
+        for w in recovered:
+            w.speaker = mapping[w.speaker]
+
+        log.info("Kirish qismi tiklandi (0..%.1f s): %d so'z", first_s, len(recovered))
+        return recovered + all_gwords
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Kirish qismini tiklash o'tkazib yuborildi: %s", exc)
+        return all_gwords
+
+
 def transcribe_with_diarization(audio: np.ndarray, cfg: dict, progress):
     """Gemini'ning o'z diarizatsiyasi + so'z vaqtlari bilan audioni matnga aylantiradi."""
     from .pipeline import Word
@@ -557,6 +727,12 @@ def transcribe_with_diarization(audio: np.ndarray, cfg: dict, progress):
     all_gwords = _reconcile_window_speakers(audio, windows_words, cfg.get("emb_model"))
     if not all_gwords or all(w.speaker is None for w in all_gwords):
         return None
+
+    all_gwords = _recover_opening_speech(
+        audio, all_gwords, client,
+        model=model, mode=mode, lang_codes=lang_codes, forced_lang=forced_lang,
+        vocab=vocab, emb_model=cfg.get("emb_model"), embed_fn=cfg.get("embed_fn"),
+    )
 
     smooth_speaker_glitches(all_gwords)
     words: list[Word] = []

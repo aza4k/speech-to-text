@@ -1110,3 +1110,124 @@ class PlaybackSeekTests(TestCase):
                         rec.work_dir.rmdir()
                     except OSError:
                         pass
+
+
+class OpeningAndSpeakerBoundaryTests(TestCase):
+    def test_detect_audio_language_and_opening_recovery(self):
+        import json
+        from types import SimpleNamespace
+        import numpy as np
+        from . import gemini_stt
+
+        for expected in ("uz", "ru", "mixed"):
+            cli = SimpleNamespace(
+                interactions=SimpleNamespace(
+                    create=lambda **kw: SimpleNamespace(output_text=json.dumps({"lang": expected})),
+                ),
+            )
+            got = gemini_stt.detect_audio_language(np.ones(16000 * 6, np.float32) * 0.1, {"gemini_refine_client": cli})
+            self.assertEqual(got, expected)
+
+        # Error gracefully falls back to "mixed"
+        bad_cli = SimpleNamespace(interactions=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("net"))))
+        self.assertEqual(
+            gemini_stt.detect_audio_language(np.ones(16000 * 6, np.float32) * 0.1, {"gemini_refine_client": bad_cli}),
+            "mixed",
+        )
+
+        # _recover_opening_speech recovers speech before first_s >= 5.0 when prefix has energy
+        audio = np.zeros(16000 * 25, np.float32)
+        audio[16000 * 3 : 16000 * 5] = 0.25  # active opening speech at 3-5s
+
+        calls = []
+
+        def fake_transcribe(**kw):
+            calls.append(kw)
+            return SimpleNamespace(
+                output_text="Marhamat, turing.",
+                steps=[SimpleNamespace(content=[SimpleNamespace(annotations=[
+                    SimpleNamespace(type="word_info", text="Marhamat,", start_offset="3.1s", end_offset="4.0s", speaker="spk:0"),
+                    SimpleNamespace(type="word_info", text="turing.", start_offset="4.1s", end_offset="4.9s", speaker="spk:0"),
+                    SimpleNamespace(type="word_info", text="Ochiq.", start_offset="16.0s", end_offset="16.5s", speaker="spk:1"),
+                ])])],
+            )
+
+        vec_head = [1.0, 0.0, 0.0]
+        vec_main = [0.0, 1.0, 0.0]
+
+        def fake_embed(spans):
+            return vec_head if spans[0][0] < 10.0 else vec_main
+
+        main_words = [
+            gemini_stt.GWord(" Bugun", 15.9, 16.5, 1.0, speaker=0),
+            gemini_stt.GWord(" ochiq.", 16.6, 17.5, 1.0, speaker=0),
+        ]
+        res = gemini_stt._recover_opening_speech(
+            audio,
+            main_words,
+            SimpleNamespace(interactions=SimpleNamespace(create=fake_transcribe)),
+            model="gemini-3.5-transcribe",
+            mode="verbatim",
+            lang_codes=["uz-UZ"],
+            forced_lang="uz",
+            vocab=None,
+            emb_model="dummy",
+            embed_fn=fake_embed,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([w.w.strip() for w in res], ["Marhamat,", "turing.", "Bugun", "ochiq."])
+        self.assertEqual(res[0].speaker, 1)  # distinct speaker from main speaker 0
+
+    def test_verify_speaker_boundaries_splits_qa_and_merges_neighbor(self):
+        import numpy as np
+        from . import pipeline
+
+        vec_judge = [1.0, 0.0, 0.0]
+        vec_def = [0.0, 1.0, 0.0]
+        vec_other = [0.4, 0.916, 0.0]  # sim with def ~0.916 >= 0.74 -> cluster merge, sim with judge=0.4 < 0.74
+
+        def fake_embed(spans):
+            s0, e0 = spans[0]
+            if len(spans) >= 2:
+                # prototype for speaker
+                if s0 < 10.0:
+                    return vec_judge
+                if s0 < 30.0:
+                    return vec_def
+                return vec_other
+            # sentence-level checks
+            if abs(s0 - 236.6) < 0.2:
+                return [0.781, 0.311, 0.0]  # matches Judge strongly
+            if abs(s0 - 240.0) < 0.5:
+                return [0.342, 0.971, 0.0]  # matches Defendant strongly
+            if s0 < 236.0:
+                return vec_judge
+            if s0 < 270.0:
+                return vec_def
+            return vec_other
+
+        utts = [
+            pipeline.Utt(0, 0.0, 5.0, [pipeline.Word(" Birinchi", 0.0, 2.5, 0), pipeline.Word(" gap.", 2.5, 5.0, 0)], "uz"),
+            pipeline.Utt(1, 20.0, 25.0, [pipeline.Word(" Javob", 20.0, 22.5, 1), pipeline.Word(" berdi.", 22.5, 25.0, 1)], "uz"),
+            pipeline.Utt(2, 40.0, 45.0, [pipeline.Word(" Yana", 40.0, 42.5, 2), pipeline.Word(" gap.", 42.5, 45.0, 2)], "uz"),
+            pipeline.Utt(0, 232.6, 235.7, [pipeline.Word(" Holat", 232.6, 234.0, 0), pipeline.Word(" bo'yicha", 234.0, 235.0, 0), pipeline.Word(" ayting.", 235.0, 235.7, 0)], "uz"),
+            pipeline.Utt(1, 236.6, 250.7, [
+                pipeline.Word(" 2023-yil", 236.6, 238.0, 1),
+                pipeline.Word(" nima", 238.0, 238.8, 1),
+                pipeline.Word(" bo'ldi?", 238.8, 239.5, 1),
+                pipeline.Word(" 2023-yil", 240.0, 244.0, 1),
+                pipeline.Word(" Matiz", 244.0, 247.0, 1),
+                pipeline.Word(" to'xtatildi.", 247.0, 250.7, 1),
+            ], "uz"),
+        ]
+        audio = np.zeros(16000 * 260, np.float32)
+        fixed = pipeline.verify_speaker_boundaries(audio, utts, {"embed_fn": fake_embed})
+
+        # Duplicate cluster 2 merged into 1; Q&A split & Judge's question merged into 232.6 utterance
+        self.assertEqual(len({u.speaker for u in fixed}), 2)
+        q_utt = next(u for u in fixed if "nima bo'ldi?" in u.text)
+        a_utt = next(u for u in fixed if "Matiz to'xtatildi." in u.text)
+        self.assertEqual(q_utt.speaker, 0)
+        self.assertIn("Holat bo'yicha ayting.", q_utt.text)
+        self.assertEqual(a_utt.speaker, 1)
+        self.assertNotIn("nima bo'ldi?", a_utt.text)

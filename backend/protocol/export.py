@@ -57,7 +57,6 @@ def _turns(rec: Recording) -> list[dict]:
 
 
 def _split_paragraphs(text: str, max_chars: int = 550) -> list[str]:
-    """Uzun monologlarni gap chegarasi bo'ylab ravon xatboshilarga ajratadi."""
     text = re.sub(r"\s+", " ", (text or "").strip())
     if not text:
         return []
